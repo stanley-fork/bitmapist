@@ -37,6 +37,7 @@ import time
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
+from html import escape
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from typing import Any
 from urllib.parse import parse_qs, urlencode, urlparse
@@ -222,7 +223,7 @@ def selections() -> list:
     return out
 
 
-SHORTCUTS = [
+SHORTCUTS: list[tuple[str, dict[str, Any]]] = [
     (
         "Signups → Active, by day",
         {"select1": "user:signup", "select2": "active", "time_group": "days"},
@@ -258,6 +259,15 @@ SHORTCUTS = [
         {
             "select1": "billing:upgraded:pro",
             "select2": "active:pro",
+            "time_group": "weeks",
+            "num_results": "24",
+        },
+    ),
+    (
+        "Web signups AND Verified AND Invited → Task completed",
+        {
+            "select1": ["user:signup:web", "user:verified", "user:signup:invite"],
+            "select2": "task:completed",
             "time_group": "weeks",
             "num_results": "24",
         },
@@ -671,7 +681,8 @@ TIME_GROUPS = {"days", "weeks", "months", "years"}
 def make_handler(days: int) -> type[BaseHTTPRequestHandler]:
     catalog = selections()
     shortcuts = " ".join(
-        f'<a href="/?{urlencode(params)}">{label}</a>' for label, params in SHORTCUTS
+        f'<a href="/?{urlencode(params, doseq=True)}">{escape(label)}</a>'
+        for label, params in SHORTCUTS
     )
 
     class Handler(BaseHTTPRequestHandler):
@@ -680,14 +691,13 @@ def make_handler(days: int) -> type[BaseHTTPRequestHandler]:
             if url.path != "/":
                 self.send_error(404)
                 return
-            q = {k: v[-1] for k, v in parse_qs(url.query).items()}
+            params = parse_qs(url.query)
+            q = {k: v[-1] for k, v in params.items()}
 
-            def event(name: str) -> str | None:
-                value = q.get(name) or None
-                return value if value in ALL_EVENTS else None
-
+            # Each side is a multi-select, so its events arrive as repeated
+            # params. select1b/select2b still come from older links.
             picks: dict[str, Any] = {
-                name: event(name)
+                name: [event for event in params.get(name, []) if event in ALL_EVENTS]
                 for name in ("select1", "select1b", "select2", "select2b")
             }
             time_group = (
@@ -715,7 +725,6 @@ def make_handler(days: int) -> type[BaseHTTPRequestHandler]:
             form = render_html_form(
                 "/",
                 selections1=catalog,
-                selections1b=catalog,
                 selections2=catalog,
                 **picks,
                 **options,

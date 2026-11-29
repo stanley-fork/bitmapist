@@ -121,19 +121,25 @@ def render_html_form(
     """
     Render a HTML form that can be used to query the data in bitmapist.
 
+    Each side of the query ("people who ..." and "came back to ...") is one
+    multi-select: every event picked on a side must match (AND). The form
+    submits them as repeated parameters (`select1=a&select1=b`), so the
+    handler must read `select1` and `select2` as lists.
+
     :param :action_url The action URL of the <form> element. The form will always to a GET request.
     :param :selections1 A list of selections that the user can filter by, example `[ ('Are Active', 'active'), ]`.
         A `'---'` string starts a new group; `'--- Title'` names it, which shows a
         header in the dropdown and makes the title searchable. The same applies to
         the other `selections*` lists.
-    :param :selections1b Extra selections, used with the first selection, example `[ ('in US', 'country:US'), ]`
+    :param :selections1b Extra selections offered on the first side, example `[ ('in US', 'country:US'), ]`.
+        Entries not already in `selections1` are appended to its list.
     :param :selections2 A list of selections that the user can filter by, example `[ ('Played song', 'song:play'), ]`
-    :param :selections2b Extra selections, used with the second selection, example `[ ('Playlist', 'playlist:new'), ]`
+    :param :selections2b Extra selections offered on the second side, example `[ ('Playlist', 'playlist:new'), ]`
     :param :time_group What data should be clustered by, can be `days`, `weeks`, `months`, `years`
-    :param :select1 What is the current selected filter (first)
-    :param :select1b What is the current selected filter (extra, optional)
-    :param :select2 What is the current selected filter (second)
-    :param :select2b What is the current selected filter (extra, optional)
+    :param :select1 The selected event(s) on the first side: a string or a list
+    :param :select1b Another selected event on the first side (optional, for older links)
+    :param :select2 The selected event(s) on the second side: a string or a list
+    :param :select2b Another selected event on the second side (optional, for older links)
     :param :include_assets Whether to inline the vendored Tom Select CSS/JS into
         the fragment. Defaults to `True`. Set to `False` when rendering more than
         one form on a page, or when the host page already loads Tom Select, to
@@ -141,29 +147,17 @@ def render_html_form(
         initialize as long as Tom Select is available on the page.
 
     """
-    # mandatory
-    selections2 = selections2 or selections1[:]
-
-    # optional
-    selections1b_c = selections1b[:] if selections1b else selections1[:]
-    selections1b_c.insert(0, ("------", ""))
-
-    selections2b_c = selections2b[:] if selections2b else selections2[:]
-    selections2b_c.insert(0, ("------", ""))
+    selections2 = selections2 or selections1
 
     return (
         get_lookup()
         .get_template("form_data.mako")
         .render(
-            selections1=_option_groups(selections1),
-            selections1b=_option_groups(selections1b_c),
-            selections2=_option_groups(selections2),
-            selections2b=_option_groups(selections2b_c),
+            selections1=_option_groups(_with_extra(selections1, selections1b)),
+            selections2=_option_groups(_with_extra(selections2, selections2b)),
+            selected1=set(_event_names(select1, select1b)),
+            selected2=set(_event_names(select2, select2b)),
             time_group=time_group,
-            select1=select1,
-            select1b=select1b,
-            select2=select2,
-            select2b=select2b,
             action_url=action_url,
             as_percent=as_percent,
             num_results=int(num_results),
@@ -179,6 +173,24 @@ def render_html_form(
 
 
 OptionGroup = tuple[Optional[str], list[tuple[str, str]]]
+
+
+def _with_extra(selections, extra) -> list:
+    """`selections` plus any options from `extra` it doesn't already offer."""
+    if not extra:
+        return list(selections)
+    _option_groups(extra)  # reject malformed entries before any are dropped below
+    offered = {item[1] for item in selections if not isinstance(item, str)}
+    added = []
+    for item in extra:
+        if isinstance(item, str):
+            added.append(item)
+        elif item[1] not in offered:  # also drops repeats within `extra`
+            offered.add(item[1])
+            added.append(item)
+    if all(isinstance(item, str) for item in added):
+        return list(selections)
+    return [*selections, "---", *added]
 
 
 def _option_groups(selections) -> list[OptionGroup]:
@@ -272,10 +284,13 @@ def get_dates_data(
     """
     Fetch the data from bitmapist.
 
-    :param :select1 First filter (could be `active`)
-    :param :select1b Second filter (could be `country:US`, optional)
-    :param :select2 Second filter (could be `song:played`)
-    :param :select2b Second filter (could be `playlist:created`, optional)
+    :param :select1 The cohort's event, or a list of events that must all match
+        (e.g. `active` or `['active', 'country:US']`)
+    :param :select1b Another event to AND with `select1` (optional, kept for
+        older callers; same as adding it to the `select1` list)
+    :param :select2 The return event, or a list of events that must all match
+        (e.g. `song:played`)
+    :param :select2b Another event to AND with `select2` (optional)
     :param :time_group What is the data grouped by? Can be `days`, `weeks`, `months`, `years`
     :param :system What bitmapist should be used?
     :param :as_percent If `True` then percents as calculated and shown. Defaults to `True`
@@ -283,6 +298,13 @@ def get_dates_data(
     """
     num_results = int(num_results)
     num_of_rows = int(num_of_rows)
+
+    events1 = _event_names(select1, select1b)
+    events2 = _event_names(select2, select2b)
+    if not events1 or not events2:
+        raise ValueError(
+            "get_dates_data needs at least one event in select1 and in select2"
+        )
 
     if start_date:
         now = datetime.strptime(start_date, "%Y-%m-%d").replace(tzinfo=timezone.utc)
@@ -339,10 +361,7 @@ def get_dates_data(
         result: list[Any] = [now]
 
         # events for select1 (+select1b)
-        select1_events = fn_get_events(select1, now, system)
-        if select1b:
-            select1b_events = fn_get_events(select1b, now, system)
-            select1_events = BitOpAnd(system, select1_events, select1b_events)
+        select1_events = _all_of(events1, fn_get_events, now, system)
 
         select1_count = len(select1_events)
         result.append(select1_count)
@@ -356,10 +375,7 @@ def get_dates_data(
             delta_now = now + timedelta_inc(t_delta)
 
             # events for select2 (+select2b)
-            select2_events = fn_get_events(select2, delta_now, system)
-            if select2b:
-                select2b_events = fn_get_events(select2b, delta_now, system)
-                select2_events = BitOpAnd(system, select2_events, select2b_events)
+            select2_events = _all_of(events2, fn_get_events, delta_now, system)
 
             if not select2_events.has_events_marked():
                 result.append("")
@@ -383,6 +399,24 @@ def get_dates_data(
     delete_runtime_bitop_keys()
 
     return dates
+
+
+def _event_names(*selections) -> list[str]:
+    """Flatten event names given as strings or lists, dropping blanks and repeats."""
+    names: list[str] = []
+    for selection in selections:
+        if not selection:
+            continue
+        for name in [selection] if isinstance(selection, str) else selection:
+            if name and name not in names:
+                names.append(name)
+    return names
+
+
+def _all_of(names: list[str], fn_get_events, when, system: str):
+    """Users who did every event in `names` during the period containing `when`."""
+    events = [fn_get_events(name, when, system) for name in names]
+    return events[0] if len(events) == 1 else BitOpAnd(system, *events)
 
 
 # --- Custom handlers

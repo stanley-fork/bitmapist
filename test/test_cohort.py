@@ -174,3 +174,107 @@ def test_render_html_form_escapes_labels_values_and_titles():
 def test_render_html_form_rejects_unknown_entries():
     with pytest.raises(ValueError, match="'---' separators"):
         render_html_form(action_url="/", selections1=[("Active", "active"), "oops"])
+
+
+def _first_row(**selects):
+    rows = get_dates_data(
+        time_group="days", as_percent=1, num_results=1, num_of_rows=1, **selects
+    )
+    return rows[0][1:]
+
+
+def test_cohort_ands_any_number_of_events(events):
+    """Each side ANDs every event it's given, and select1b/select2b still join in."""
+    assert _first_row(
+        select1=["signup", "task1", "task2"], select2=["active", "task1"]
+    ) == [2, 100, 50]
+    # 222 didn't come back tomorrow, so "active AND task2" tomorrow is only 111.
+    assert _first_row(
+        select1=["signup"], select1b="task1", select2="task2", select2b="active"
+    ) == [2, 100, 50]
+    # Blanks and repeats are ignored, so the old single-value calls still work.
+    assert _first_row(
+        select1=["active", "", "active"], select1b="", select2="active"
+    ) == [2, 100, 50]
+
+
+def test_cohort_needs_an_event_on_each_side():
+    with pytest.raises(ValueError, match="at least one event"):
+        get_dates_data(select1=[], select2="active")
+    with pytest.raises(ValueError, match="at least one event"):
+        get_dates_data(select1="active", select2=[""])
+
+
+def test_cohort_third_event_narrows_each_side():
+    """Every event on a side counts, not just the first two."""
+    today = datetime.now(tz=timezone.utc)
+    tomorrow = today + timedelta(days=1)
+    for uid in (1, 2, 3):
+        mark_event("signup", uid, now=today)
+        mark_event("a", uid, now=today)
+    for uid in (1, 2):
+        mark_event("b", uid, now=today)
+        mark_event("x", uid, now=tomorrow)
+        mark_event("y", uid, now=tomorrow)
+    mark_event("z", 1, now=tomorrow)
+
+    # The cohort is {1, 2} (3 never did b); only 1 did x, y and z tomorrow.
+    assert _first_row(select1=["signup", "a", "b"], select2=["x", "y", "z"]) == [
+        2,
+        "",
+        50.0,
+    ]
+
+
+def test_render_html_form_rejects_unknown_entries_in_extra_selections():
+    with pytest.raises(ValueError, match="'---' separators"):
+        render_html_form(
+            action_url="/",
+            selections1=[("Active", "active")],
+            selections1b=[("Active", "active"), "oops"],
+        )
+
+
+def test_render_html_form_uses_one_multi_select_per_side():
+    """Both sides are multi-selects; old select1b/select2b values land in them."""
+    html = render_html_form(
+        action_url="/",
+        selections1=[("Signed up", "signup"), ("Active", "active")],
+        selections1b=[
+            ("Active", "active"),
+            ("In US", "country:US"),
+            ("USA", "country:US"),
+        ],
+        select1=["signup"],
+        select1b="country:US",
+        select2="active",
+    )
+    assert 'name="select1b"' not in html
+    assert 'name="select2b"' not in html
+
+    select1 = _select(html, "select1")
+    assert 'multiple="multiple"' in select1
+    assert 'required="required"' in select1  # an empty side can't be submitted
+    assert select1.count('value="active"') == 1  # offered once, not per list
+    assert select1.count('value="country:US"') == 1  # even when repeated in extras
+    assert '<option value="signup" data-group="" selected="selected">' in select1
+    assert 'value="country:US" data-group="" selected="selected"' in select1
+    assert 'value="active" data-group="" >' in select1
+
+    # selections2 defaults to selections1, without the first side's extras.
+    select2 = _select(html, "select2")
+    assert "country:US" not in select2
+    assert 'value="active" data-group="" selected="selected"' in select2
+
+    # The second side merges its own extras and old select2b links the same way.
+    html = render_html_form(
+        action_url="/",
+        selections1=[("Active", "active"), "---", ("Paid", "paid")],
+        selections2b=[("In US", "country:US")],
+        select1="active",
+        select2="active",
+        select2b="country:US",
+    )
+    select2 = _select(html, "select2")
+    assert select2.count('<optgroup label="">') == 2  # "---" and the extras each
+    assert 'value="country:US" data-group="" selected="selected"' in select2

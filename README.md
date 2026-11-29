@@ -315,6 +315,8 @@ print(html_data)
 # but to make things more clear I have filled them in directly
 ```
 
+`select1` and `select2` take one event or a list of events that must all match, e.g. `select1=['user:active', 'country:US']`. The form picks several events per side and submits them as repeated query parameters (`select1=a&select1=b`), so read `select1` and `select2` as lists in your handler. `select1b` and `select2b` still work and are ANDed in.
+
 With hundreds of events, group them: a `'--- Title'` entry in a `selections*` list starts a named group (shown as a header in the searchable dropdown, and matched when searching), and a bare `'---'` starts an untitled one. The form HTML-escapes labels, event names, group titles and `action_url`, so pass them raw.
 
 This will render something similar to this:

@@ -26,13 +26,48 @@
     max-width: 150px;
 }
 
-/* The event selects are enhanced with Tom Select, which renders its own
-   searchable control. Give that control a usable width, and let the dropdown
-   grow past it so labels and event names fit side by side. */
+.cohort_form .cohort_query dd {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 0;
+    margin-bottom: 8px;
+}
+
+.cohort_form .cohort_lead {
+    flex: none;
+    width: 150px;
+}
+
+/* Without JS the event pickers are native multi-selects. */
+.cohort_form select.cohort-event-select {
+    max-width: none;
+    width: 480px;
+    height: 7em;
+}
+
+/* With JS, Tom Select turns each into a searchable chip input. Let the
+   dropdown grow past the control so labels and event names fit side by side. */
 .cohort_form .ts-wrapper {
-    display: inline-block;
-    min-width: 200px;
-    vertical-align: middle;
+    flex: 0 1 640px;
+    min-width: 280px;
+}
+
+/* Every chip on a side must match: say so between them. */
+.cohort_form .ts-wrapper.multi .ts-control > .item + .item {
+    position: relative;
+    margin-left: 38px;
+}
+
+.cohort_form .ts-wrapper.multi .ts-control > .item + .item::before {
+    content: "AND";
+    position: absolute;
+    left: -36px;
+    width: 32px;
+    text-align: center;
+    font-size: 10px;
+    font-weight: 600;
+    color: #808080;
 }
 
 .cohort_form .ts-dropdown {
@@ -64,18 +99,15 @@
 </style>
 
 <form action="${ action_url | h }" method="GET" class="cohort_form">
-    <dl>
+    <dl class="cohort_query">
         <dd>
-            Show me people who
-            ${ render_options('select1', selections1, select1) }
-            AND
-            ${ render_options('select1b', selections1b, select1b) }
-            and then came back to
-            ${ render_options('select2', selections2, select2) }
-            AND
-            ${ render_options('select2b', selections2b, select2b) }
+            <span class="cohort_lead">Show me people who</span>
+            ${ render_options('select1', selections1, selected1) }
         </dd>
-
+        <dd>
+            <span class="cohort_lead">and then came back to</span>
+            ${ render_options('select2', selections2, selected2) }
+        </dd>
     </dl>
 
     <dl>
@@ -165,9 +197,15 @@
         }
         new TomSelect(el, {
             maxOptions: null,           // never truncate the filtered list
-            allowEmptyOption: true,     // keep the "------" (no extra filter) choice pickable
+            maxItems: null,             // AND as many events as needed
+            hideSelected: true,
+            closeAfterSelect: true,
             lockOptgroupOrder: true,    // groups stay in the caller's order while searching
             searchField: ['text', 'value', 'group'],
+            // A host's own Tom Select build may not include this plugin.
+            plugins: TomSelect.plugins && TomSelect.plugins.remove_button
+                ? {remove_button: {title: 'Remove'}}
+                : {},
             render: {
                 option: function (data, escape) {
                     return '<div class="cohort_option"><span>' + escape(data.text) +
@@ -188,22 +226,22 @@
 })();
 </script>
 
-<%def name="render_options(select_name, groups, current_selection)">
-    <select name="${ select_name }" class="cohort-event-select">
+<%def name="render_options(select_name, groups, selected)">
+    <select name="${ select_name }" class="cohort-event-select" multiple="multiple" required="required" data-placeholder="Add an event&hellip;">
         %for title, options in groups:
             %if title is None:
-                ${ render_option_tags(options, current_selection, '') }
+                ${ render_option_tags(options, selected, '') }
             %else:
                 <optgroup label="${ title | h }">
-                    ${ render_option_tags(options, current_selection, title) }
+                    ${ render_option_tags(options, selected, title) }
                 </optgroup>
             %endif
         %endfor
     </select>
 </%def>
 
-<%def name="render_option_tags(options, current_selection, group)">
+<%def name="render_option_tags(options, selected, group)">
     %for label, value in options:
-        <option value="${ value | h }" data-group="${ group | h }" ${ 'selected="selected"' if value == current_selection else '' }>${ label | h }</option>
+        <option value="${ value | h }" data-group="${ group | h }" ${ 'selected="selected"' if value in selected else '' }>${ label | h }</option>
     %endfor
 </%def>
