@@ -1,0 +1,63 @@
+# Version updates for every pinned source in the repo. Security updates are
+# enabled in the repo settings; they skip cooldowns and open right away.
+version: 2
+updates:
+  - package-ecosystem: "uv"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    # A library: update uv.lock only. The ranges in pyproject.toml are what
+    # users install against, so changing them stays a deliberate edit.
+    versioning-strategy: "lockfile-only"
+    # Let releases age before adopting them; compromised versions are usually
+    # pulled within days.
+    cooldown:
+      default-days: 7
+      semver-major-days: 30
+    groups:
+      python-minor-and-patch:
+        update-types: ["minor", "patch"]
+      python-security:
+        applies-to: "security-updates"
+        patterns: ["*"]
+    commit-message:
+      prefix: "chore(deps):"
+
+  # Workflows pin Actions to commit SHAs; Dependabot updates the SHA and the
+  # version comment together.
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "monthly"
+    cooldown:
+      default-days: 14
+    groups:
+      github-actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: "chore(deps):"
+
+  - package-ecosystem: "pre-commit"
+    directory: "/"
+    schedule:
+      interval: "monthly"
+    cooldown:
+      default-days: 14
+    groups:
+      pre-commit-hooks:
+        patterns: ["*"]
+    commit-message:
+      prefix: "chore(deps):"
+
+  # Images for local development (docker-compose.yml).
+  - package-ecosystem: "docker-compose"
+    directory: "/"
+    schedule:
+      interval: "monthly"
+    cooldown:
+      default-days: 14
+    groups:
+      dev-services:
+        patterns: ["*"]
+    commit-message:
+      prefix: "chore(deps):"
