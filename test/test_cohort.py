@@ -1,9 +1,21 @@
+import json
 from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
+import bitmapist.cohort
 from bitmapist import mark_event
-from bitmapist.cohort import _weeks_events_fn, get_dates_data, render_html_form
+from bitmapist.cohort import (
+    _chart_data,
+    _compare,
+    _complete_periods,
+    _script_json,
+    _weeks_events_fn,
+    get_dates_data,
+    render_csv_data,
+    render_html_data,
+    render_html_form,
+)
 
 
 @pytest.fixture
@@ -278,3 +290,232 @@ def test_render_html_form_uses_one_multi_select_per_side():
     select2 = _select(html, "select2")
     assert select2.count('<optgroup label="">') == 2  # "---" and the extras each
     assert 'value="country:US" data-group="" selected="selected"' in select2
+
+
+NOW = datetime(2026, 11, 25, 9, 30, tzinfo=timezone.utc)  # a Wednesday
+
+
+def _utc(*args):
+    return datetime(*args, tzinfo=timezone.utc)
+
+
+@pytest.mark.parametrize(
+    ("start", "time_group", "expected"),
+    [
+        # Yesterday's cohort: its own day is over, today (day 1) is still running.
+        (_utc(2026, 11, 24), "days", 1),
+        (_utc(2026, 11, 25), "days", 0),
+        (_utc(2026, 11, 1), "days", 5),  # all 5 periods ended before today
+        # Any weekday in the ISO week of Nov 9: weeks of Nov 9 and Nov 16 are over.
+        (_utc(2026, 11, 12), "weeks", 2),
+        (_utc(2026, 11, 23), "weeks", 0),
+        (_utc(2026, 9, 1), "months", 2),  # September and October
+        (_utc(2026, 1, 1), "years", 0),
+    ],
+)
+def test_complete_periods(start, time_group, expected):
+    assert _complete_periods(start, time_group, 5, NOW) == expected
+
+
+def test_chart_data_averages_only_completed_values():
+    """The chart average skips gaps and periods that are still running.
+
+    Today's partial numbers would draw a drop that isn't real; the table's
+    average row leaves them out the same way.
+    """
+    dates_data = [
+        [_utc(2026, 11, 22), 10, 100.0, 40.0, 20.0],
+        [_utc(2026, 11, 23), 20, 100.0, "", 30.0],  # day 2 (Nov 25) is today
+        [_utc(2026, 11, 24), 5, 100.0, 60.0, ""],  # day 1 (Nov 25) is today
+        [_utc(2026, 11, 25), 0, "", "", ""],
+    ]
+    data = _chart_data(dates_data, True, "days", num_of_rows=2, now=NOW)
+
+    assert data["unit"] == "Day"
+    assert data["percent"] is True
+    assert [row["complete"] for row in data["rows"]] == [3, 2, 1, 0]
+    assert data["rows"][1]["values"] == [100.0, None, 30.0]
+    assert data["rows"][1]["label"] == "23 Nov 2026"
+    assert data["average"] == [100.0, 40.0, 20.0]
+
+
+def test_render_html_data_embeds_chart_data_safely():
+    dates_data = [[_utc(2026, 11, 2), 3, 100.0, 50.0]]
+    html = render_html_data(dates_data, time_group="weeks", num_of_rows=1)
+
+    start = html.index('class="cohort_chart_data">') + len('class="cohort_chart_data">')
+    payload = html[start : html.index("</script>", start)]
+    assert "<" not in payload
+    data = json.loads(payload)
+    assert data["rows"][0]["label"] == "Week of 02 Nov 2026"
+    assert data["rows"][0]["values"] == [100.0, 50.0]
+    # The CSV link adds export_csv=1 to the current query, whatever its shape.
+    assert "u.searchParams.set('export_csv', '1')" in html
+    assert "location.href + '&export_csv=1'" not in html
+
+
+@pytest.mark.parametrize(
+    ("start", "time_group", "now", "expected"),
+    [
+        # Dec 30, 2024 is in ISO week 1 of 2025, which is still running on Jan 1.
+        (_utc(2024, 12, 30), "weeks", _utc(2025, 1, 1), 0),
+        (_utc(2024, 12, 23), "weeks", _utc(2025, 1, 1), 1),
+        # A month ends at UTC midnight: October is done the moment November starts.
+        (_utc(2026, 10, 1), "months", _utc(2026, 10, 31, 23, 59), 0),
+        (_utc(2026, 10, 1), "months", _utc(2026, 11, 1), 1),
+    ],
+)
+def test_complete_periods_at_rollovers(start, time_group, now, expected):
+    assert _complete_periods(start, time_group, 3, now) == expected
+
+
+def _row(short, size, value, complete=2):
+    return {
+        "short": short,
+        "size": size,
+        "values": [100.0, value],
+        "complete": complete,
+    }
+
+
+def test_compare_uses_the_newest_finished_cohorts():
+    """Newest `window` cohorts that finished the period vs the `window` before."""
+    rows = [
+        _row("w1", 1000, 30.0),
+        _row("w2", 1000, 30.0),
+        _row("w3", 1000, 40.0),
+        _row("w4", 1000, 42.0),
+        _row("w5", 1000, 99.0, complete=1),  # hasn't finished period 1 yet
+    ]
+    result = _compare(rows, 1, window=2, as_percent=True)
+    assert result["previous"] == {"from": "w1", "to": "w2", "mean": 30.0}
+    assert result["recent"] == {"from": "w3", "to": "w4", "mean": 41.0}
+    assert result["delta"] == pytest.approx(11.0)
+    assert result["noise"] is False
+
+    # The same change on cohorts of 10 people is within noise.
+    small = [dict(row, size=10) for row in rows]
+    assert _compare(small, 1, window=2, as_percent=True)["noise"] is True
+
+
+def test_compare_explains_when_it_cannot_compare():
+    rows = [_row("w1", 100, 30.0), _row("w2", 100, 31.0), _row("w3", 100, 32.0)]
+    assert _compare(rows, 1, window=2, as_percent=True)["note"] == (
+        "Needs 4 finished cohorts, has 3"
+    )
+
+    rows.append(_row("w4", 100, None))
+    result = _compare(rows, 1, window=2, as_percent=True)
+    assert result["delta"] is None
+    assert result["note"] == "Some cohorts have no data for this period"
+
+
+@pytest.fixture
+def frozen_now(monkeypatch):
+    """Pin the clock the charts use, so "today" can't roll over mid-test."""
+
+    class Frozen(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return NOW
+
+    monkeypatch.setattr(bitmapist.cohort, "datetime", Frozen)
+    return NOW
+
+
+def test_render_html_data_leaves_periods_in_progress_out_of_the_average(frozen_now):
+    now = frozen_now
+    dates_data = [
+        [now - timedelta(days=3), 10, 100.0, 40.0, 40.0],
+        [now - timedelta(days=1), 10, 100.0, 10.0, ""],  # day 1 is today
+    ]
+    html = render_html_data(dates_data, num_of_rows=2)
+    averages = [
+        cell.split("<", 1)[0].strip() for cell in html.split('<td class="avg_row">')[2:]
+    ]
+    assert averages == ["100.0%", "40.0%", "40.0%"]
+    assert html.count('class="in_progress"') == 1
+
+
+def test_render_html_data_labels_iso_weeks_by_monday():
+    # Sunday Nov 8, 2026 belongs to ISO week 45, which starts on Monday Nov 2.
+    html = render_html_data(
+        [[_utc(2026, 11, 8), 1, 100.0]], time_group="weeks", num_of_rows=0
+    )
+    assert "Week 45, 02 Nov" in html
+
+
+def test_compare_noise_accounts_for_tiny_cohorts():
+    """One person in a one-person cohort can swing an equal-weight mean a lot.
+
+    Six 1,000-person cohorts at 50% plus one cohort of one: that one person
+    returning or not moves the 7-cohort mean by 14.3 pp, which is noise.
+    """
+    big = [_row(f"d{i}", 1000, 50.0) for i in range(6)]
+    previous = [*big, _row("p", 1, 0.0)]
+    recent = [*big, _row("r", 1, 100.0)]
+    result = _compare(previous + recent, 1, window=7, as_percent=True)
+    assert result["delta"] == pytest.approx(100 / 7)
+    assert result["noise"] is True
+
+
+@pytest.mark.parametrize("value", [0.0, 100.0])
+def test_compare_identical_extreme_windows_are_not_a_change(value):
+    rows = [_row(f"w{i}", 50, value) for i in range(4)]
+    result = _compare(rows, 1, window=2, as_percent=True)
+    assert result["delta"] == 0
+    assert result["noise"] is True
+
+
+def test_compare_with_one_cohort_per_side():
+    """Yearly views compare one cohort against the one before."""
+    rows = [_row("2025", 500, 30.0), _row("2026", 500, 40.0)]
+    result = _compare(rows, 1, window=1, as_percent=True)
+    assert (result["previous"]["mean"], result["recent"]["mean"]) == (30.0, 40.0)
+    assert result["noise"] is False
+
+
+def test_chart_data_spread_and_key_periods():
+    rows = [
+        [_utc(2026, 11, d), 10, 100.0, v]
+        for d, v in zip(range(1, 6), [10, 20, 30, 40, None])
+    ]
+    rows[-1][3] = ""  # a gap is not a value
+    data = _chart_data(iter(rows), True, "days", num_of_rows=1, now=NOW)
+    assert data["spread"][1] == [17.5, 32.5]  # quartiles of 10, 20, 30, 40
+    assert data["spread"][0] == [100.0, 100.0]
+    assert data["key_periods"] == [1]  # day 7 isn't shown with one follow-up period
+
+    few = _chart_data(rows[:3], True, "days", num_of_rows=0, now=NOW)
+    assert few["spread"] == [None]  # fewer than 4 cohorts: no quartiles
+    assert few["key_periods"] == [0]
+
+
+def test_script_json_cannot_close_its_script_tag():
+    payload = _script_json({"label": "</script><b>x</b>"})
+    assert "<" not in payload
+    assert json.loads(payload) == {"label": "</script><b>x</b>"}
+
+
+def test_render_html_data_reads_one_shot_iterables():
+    rows = [[_utc(2026, 11, 2), 3, 100.0, 50.0]]
+    html = render_html_data(iter(rows), time_group="weeks", num_of_rows=1)
+    assert "Week 45, 02 Nov" in html  # the table still has the row
+
+
+def test_render_html_data_leaves_unmeasured_averages_blank(frozen_now):
+    now = frozen_now
+    html = render_html_data([[now - timedelta(days=1), 10, 100.0, 10.0]], num_of_rows=1)
+    averages = [
+        cell.split("<", 1)[0].strip() for cell in html.split('<td class="avg_row">')[2:]
+    ]
+    assert averages == ["100.0%", ""]  # day 1 is today: nothing measured yet
+
+
+def test_csv_labels_iso_weeks_like_the_table():
+    # Jan 1, 2025 is in ISO week 1 of 2025, which starts on Monday Dec 30, 2024.
+    rows = [[_utc(2025, 1, 1), 1, 100.0]]
+    csv = render_csv_data(rows, time_group="weeks", num_of_rows=0)
+    assert csv.splitlines()[0] == "Date,Total,0"
+    assert csv.splitlines()[1].startswith("Week 1 30 Dec,")
+    assert "Week 1, 30 Dec" in render_html_data(rows, time_group="weeks", num_of_rows=0)

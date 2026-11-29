@@ -62,6 +62,9 @@ Get the data and render it via HTML::
 :license: BSD-3-Clause
 """
 
+import json
+import math
+from collections.abc import Iterable, Sequence
 from datetime import date, datetime, timedelta, timezone
 from os import path
 from typing import Any, Callable, Literal, Optional, Union
@@ -173,15 +176,19 @@ def render_html_form(
 
 
 OptionGroup = tuple[Optional[str], list[tuple[str, str]]]
+# A (label, event) pair, or a '---' / '--- Title' separator.
+Selection = Union[str, Sequence[Any]]
 
 
-def _with_extra(selections, extra) -> list:
+def _with_extra(
+    selections: Sequence[Selection], extra: Optional[Sequence[Selection]]
+) -> list[Selection]:
     """`selections` plus any options from `extra` it doesn't already offer."""
     if not extra:
         return list(selections)
     _option_groups(extra)  # reject malformed entries before any are dropped below
     offered = {item[1] for item in selections if not isinstance(item, str)}
-    added = []
+    added: list[Selection] = []
     for item in extra:
         if isinstance(item, str):
             added.append(item)
@@ -193,7 +200,7 @@ def _with_extra(selections, extra) -> list:
     return [*selections, "---", *added]
 
 
-def _option_groups(selections) -> list[OptionGroup]:
+def _option_groups(selections: Iterable[Selection]) -> list[OptionGroup]:
     """Split a flat selections list into `(title, [(label, event), ...])` groups.
 
     Options before the first separator get `None` as their title and render
@@ -223,12 +230,15 @@ def render_html_data(
     start_date: Optional[str] = None,
 ):
     """
-    Render's data as HTML, inside a TABLE element.
+    Render's data as HTML, inside a TABLE element, with a collapsible
+    "Visualize" section above it that charts the same numbers.
 
     :param :dates_data The data that's returned by `get_dates_data`
     :param :as_percent Should the data be shown as percents or as counts. Defaults to `True`
     :param :time_group What is the data grouped by? Can be `days`, `weeks`, `months`, `years`
     """
+    dates_data = list(dates_data)  # read twice below, so one-shot iterables work
+    chart_data = _chart_data(dates_data, as_percent, time_group, num_of_rows)
     return (
         get_lookup()
         .get_template("table_data.mako")
@@ -239,8 +249,174 @@ def render_html_data(
             num_results=num_results,
             num_of_rows=num_of_rows,
             start_date=start_date,
+            complete=[row["complete"] for row in chart_data["rows"]],
+            averages=chart_data["average"],
+            chart_json=_script_json(chart_data),
         )
     )
+
+
+def _script_json(data: Any) -> str:
+    """JSON safe inside <script type="application/json">: nothing can close the tag."""
+    return json.dumps(data, separators=(",", ":")).replace("<", "\\u003c")
+
+
+_PERIOD_UNITS = {"days": "Day", "weeks": "Week", "months": "Month", "years": "Year"}
+
+# How many cohorts each side of "newest vs previous" averages: a full week
+# of days (so weekdays don't skew it), a month of weeks, a quarter of months.
+_COMPARE_WINDOW = {"days": 7, "weeks": 4, "months": 3, "years": 1}
+
+# The periods the comparison panel leads with.
+_KEY_PERIODS = {"days": [1, 7], "weeks": [1, 4], "months": [1, 3], "years": [1]}
+
+
+def _period_key(dt: datetime, time_group: str) -> Any:
+    """Identifies the day, ISO week, month or year that `dt` falls in."""
+    if time_group == "days":
+        return dt.date()
+    if time_group == "weeks":
+        return tuple(dt.isocalendar())[:2]
+    if time_group == "months":
+        return (dt.year, dt.month)
+    return dt.year
+
+
+def _shift(dt: datetime, time_group: str, periods: int) -> datetime:
+    if time_group == "days":
+        return dt + timedelta(days=periods)
+    if time_group == "weeks":
+        return dt + relativedelta(weeks=periods)
+    if time_group == "months":
+        return dt + relativedelta(months=periods)
+    return dt + relativedelta(years=periods)
+
+
+def _complete_periods(
+    start: datetime, time_group: str, periods: int, now: datetime
+) -> int:
+    """How many of a cohort's periods, counting from its own, have already ended.
+
+    The period containing `now` is still collecting events, so its numbers
+    are lower than they'll end up; charting it would draw a fake drop.
+    """
+    current = _period_key(now, time_group)
+    for k in range(periods):
+        if _period_key(_shift(start, time_group, k), time_group) >= current:
+            return k
+    return periods
+
+
+def _cohort_label(start: datetime, time_group: str) -> tuple[str, str]:
+    """A cohort's (full, short) label for chart tooltips and axes."""
+    if time_group == "days":
+        return start.strftime("%d %b %Y"), start.strftime("%d %b")
+    if time_group == "weeks":
+        monday = start - timedelta(days=start.weekday())
+        return monday.strftime("Week of %d %b %Y"), monday.strftime("%d %b")
+    if time_group == "months":
+        return start.strftime("%B %Y"), start.strftime("%b %Y")
+    return start.strftime("%Y"), start.strftime("%Y")
+
+
+def _chart_data(
+    dates_data: Iterable[Sequence[Any]],
+    as_percent: bool,
+    time_group: str,
+    num_of_rows: int,
+    now: Optional[datetime] = None,
+) -> dict[str, Any]:
+    """What the Visualize charts plot, derived from `get_dates_data` rows.
+
+    `values` keeps the table's gaps as `None` (no cohort, or no return event
+    marked). `complete` counts the leading periods that have ended; `average`
+    is the equal-weight mean of each period's complete, non-empty values.
+    """
+    now = now or datetime.now(tz=timezone.utc)
+    periods = int(num_of_rows) + 1
+    rows = []
+    for start, size, *cells in dates_data:
+        label, short = _cohort_label(start, time_group)
+        rows.append(
+            {
+                "label": label,
+                "short": short,
+                "size": size,
+                "values": [None if v == "" else v for v in cells[:periods]],
+                "complete": _complete_periods(start, time_group, periods, now),
+            }
+        )
+    average, spread = [], []
+    for k in range(periods):
+        seen = sorted(
+            row["values"][k]
+            for row in rows
+            if k < row["complete"] and row["values"][k] is not None
+        )
+        average.append(sum(seen) / len(seen) if seen else None)
+        # The middle half of cohorts; too few cohorts make quartiles meaningless.
+        spread.append(
+            [_quantile(seen, 0.25), _quantile(seen, 0.75)] if len(seen) >= 4 else None
+        )
+    window = _COMPARE_WINDOW[time_group]
+    return {
+        "unit": _PERIOD_UNITS[time_group],
+        "percent": bool(as_percent),
+        "rows": rows,
+        "average": average,
+        "spread": spread,
+        "window": window,
+        "key_periods": [k for k in _KEY_PERIODS[time_group] if k < periods] or [0],
+        "compare": [
+            _compare(rows, k, window, bool(as_percent)) for k in range(periods)
+        ],
+    }
+
+
+def _quantile(sorted_values: list, q: float) -> float:
+    """Linear-interpolated quantile of an already sorted, non-empty list."""
+    pos = (len(sorted_values) - 1) * q
+    low, high = math.floor(pos), math.ceil(pos)
+    return sorted_values[low] + (sorted_values[high] - sorted_values[low]) * (pos - low)
+
+
+def _compare(rows: list[dict], k: int, window: int, as_percent: bool) -> dict:
+    """Newest `window` cohorts that finished period `k` vs the `window` before.
+
+    Each side is the equal-weight mean of its cohorts' values, like the
+    table's average row. In percent mode the change is flagged as noise when
+    it's within a 95% interval for that difference of means, taking every
+    cohort as a binomial draw at the pooled rate: a tiny cohort moves an
+    equal-weight mean a lot, so it widens the interval accordingly.
+    """
+    finished = [row for row in rows if k < row["complete"]]
+    recent, previous = finished[-window:], finished[-2 * window : -window]
+    result: dict[str, Any] = {"period": k, "delta": None, "noise": False, "note": None}
+    if len(previous) < window:
+        result["note"] = f"Needs {2 * window} finished cohorts, has {len(finished)}"
+        return result
+    sides = {"recent": recent, "previous": previous}
+    for name, side in sides.items():
+        result[name] = {
+            "from": side[0]["short"],
+            "to": side[-1]["short"],
+            "mean": None,
+        }
+    if any(row["values"][k] is None for side in sides.values() for row in side):
+        result["note"] = "Some cohorts have no data for this period"
+        return result
+    for name, side in sides.items():
+        result[name]["mean"] = sum(row["values"][k] for row in side) / window
+    result["delta"] = result["recent"]["mean"] - result["previous"]["mean"]
+    both = recent + previous
+    if as_percent and all(row["size"] for row in both):
+        returned = sum(row["values"][k] * row["size"] / 100 for row in both)
+        p = min(1.0, max(0.0, returned / sum(row["size"] for row in both)))
+        inverse_sizes = sum(1 / row["size"] for row in both)
+        se = 100 * math.sqrt(p * (1 - p) * inverse_sizes) / window
+        # <=: identical all-0% or all-100% windows have zero change and zero se.
+        result["noise"] = abs(result["delta"]) <= 1.96 * se
+    return result
 
 
 def render_csv_data(

@@ -319,6 +319,8 @@ print(html_data)
 
 With hundreds of events, group them: a `'--- Title'` entry in a `selections*` list starts a named group (shown as a header in the searchable dropdown, and matched when searching), and a bare `'---'` starts an untitled one. The form HTML-escapes labels, event names, group titles and `action_url`, so pass them raw.
 
+`render_html_data` also adds a collapsible **Visualize** section above the table with two charts: retention in a chosen period across cohorts, and the average retention curve. Both leave out periods that are still in progress.
+
 This will render something similar to this:
 
 ![bitmapist cohort screenshot](https://raw.githubusercontent.com/todoist/bitmapist/master/static/cohort_screenshot.png "bitmapist cohort screenshot")
