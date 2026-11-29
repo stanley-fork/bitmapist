@@ -325,7 +325,7 @@ The form and charts use Todoist's design tokens. To match another product, set t
 
 This will render something similar to this:
 
-![bitmapist cohort screenshot](https://raw.githubusercontent.com/todoist/bitmapist/master/static/cohort_screenshot.png "bitmapist cohort screenshot")
+![bitmapist cohort form, Visualize section and table](https://raw.githubusercontent.com/todoist/bitmapist/main/static/cohort_screenshot.png "bitmapist cohort screenshot")
 
 To try the cohort UI locally with made-up data (needs `redis-server` on your `PATH`):
 
