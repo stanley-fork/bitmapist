@@ -226,6 +226,8 @@ runtime-evaluated-decorators = [
 [tool.ruff.lint.per-file-ignores]
 # Open devnull without a context manager
  "conftest.py" = ["SIM115"]
+# A standalone script, not a package; it reports progress on stdout.
+"examples/*" = ["INP001", "T201", "PERF203"]
 
 [tool.ruff.lint.isort]
 section-order = [
