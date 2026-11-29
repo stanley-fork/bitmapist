@@ -140,10 +140,11 @@ def _select(html, name):
 
 
 def test_render_html_form_groups_options():
-    """Separators become <optgroup>s; a '--- Title' names the group.
+    """Separators become <optgroup>s; a '--- Title' starts a named section.
 
     Options before the first separator stay outside any group, a bare '---'
-    starts an untitled group, and empty groups are dropped.
+    starts an untitled group inside the current section, and empty groups are
+    dropped.
     """
     html = render_html_form(
         action_url="/",
@@ -165,6 +166,30 @@ def test_render_html_form_groups_options():
     )
     assert 'value="billing:upgraded" data-group="Billing"' in select1
     assert select1.index('<optgroup label="">') < select1.index('value="user:deleted"')
+    # A divider doesn't leave the section: searching "Billing" still finds it.
+    assert 'value="user:deleted" data-group="Billing"' in select1
+    assert 'value="active" data-group=""' in select1
+
+
+def test_render_html_form_divider_right_after_a_title_keeps_the_title():
+    html = render_html_form(
+        action_url="/",
+        selections1=["--- Billing", "---", ("Upgraded", "billing:upgraded")],
+    )
+    select1 = _select(html, "select1")
+    assert '<optgroup label="Billing">' in select1
+    assert '<optgroup label="">' not in select1
+
+
+def test_render_html_form_extras_stay_out_of_the_last_section():
+    html = render_html_form(
+        action_url="/",
+        selections1=["--- Billing", ("Upgraded", "billing:upgraded")],
+        selections1b=[("In US", "country:US")],
+        select1b="country:US",
+    )
+    select1 = _select(html, "select1")
+    assert 'value="country:US" data-group="" selected="selected"' in select1
 
 
 def test_render_html_form_escapes_labels_values_and_titles():

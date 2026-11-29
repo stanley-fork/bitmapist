@@ -428,6 +428,28 @@ form.cohort_form input[type='submit']:hover {
                 closeAfterSelect: true,
                 lockOptgroupOrder: true,    // groups stay in the caller's order while searching
                 searchField: ['text', 'value', 'group'],
+                // Rank events by their own label and key first. A section name
+                // only matches from the start of one of its words ("bill" finds
+                // Billing; "ai" doesn't find everything in "Lifecycle emails"),
+                // and those events rank below direct matches.
+                score: function (query) {
+                    var direct = this.sifter.getScoreFunction(
+                        query, Object.assign(this.getSearchOptions(), {fields: ['text', 'value']}));
+                    var words = query.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+                    return function (item) {
+                        var score = direct(item);
+                        if (score || !words.length) {
+                            return score;
+                        }
+                        var own = ((item.text || '') + ' ' + (item.value || '')).toLowerCase();
+                        var section = (item.group || '').toLowerCase().split(/[^\p{L}\p{N}]+/u);
+                        return words.every(function (word) {
+                            return own.indexOf(word) !== -1 || section.some(function (part) {
+                                return part.indexOf(word) === 0;
+                            });
+                        }) ? 0.001 : 0;
+                    };
+                },
                 // A host's own Tom Select build may not include this plugin.
                 plugins: TomSelect.plugins && TomSelect.plugins.remove_button
                     ? {remove_button: {title: 'Remove'}}
@@ -457,12 +479,12 @@ form.cohort_form input[type='submit']:hover {
 
 <%def name="render_options(select_name, groups, selected, form_id)">
     <select name="${ select_name }" id="${ form_id }-${ select_name }" class="cohort-event-select" multiple="multiple" required="required" data-placeholder="Add an event&hellip;">
-        %for title, options in groups:
+        %for title, section, options in groups:
             %if title is None:
-                ${ render_option_tags(options, selected, '') }
+                ${ render_option_tags(options, selected, section) }
             %else:
                 <optgroup label="${ title | h }">
-                    ${ render_option_tags(options, selected, title) }
+                    ${ render_option_tags(options, selected, section) }
                 </optgroup>
             %endif
         %endfor

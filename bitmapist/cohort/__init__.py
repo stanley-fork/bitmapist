@@ -132,11 +132,12 @@ def render_html_form(
 
     :param :action_url The action URL of the <form> element. The form will always to a GET request.
     :param :selections1 A list of selections that the user can filter by, example `[ ('Are Active', 'active'), ]`.
-        A `'---'` string starts a new group; `'--- Title'` names it, which shows a
-        header in the dropdown and makes the title searchable. The same applies to
-        the other `selections*` lists.
+        A `'--- Title'` string starts a section, shown as a header in the dropdown;
+        searching its name (from the start of a word) finds every event in it. A
+        bare `'---'` draws a divider inside the current section. The same applies
+        to the other `selections*` lists.
     :param :selections1b Extra selections offered on the first side, example `[ ('in US', 'country:US'), ]`.
-        Entries not already in `selections1` are appended to its list.
+        Entries not already in `selections1` follow it in a group of their own.
     :param :selections2 A list of selections that the user can filter by, example `[ ('Played song', 'song:play'), ]`
     :param :selections2b Extra selections offered on the second side, example `[ ('Playlist', 'playlist:new'), ]`
     :param :time_group What data should be clustered by, can be `days`, `weeks`, `months`, `years`
@@ -157,8 +158,8 @@ def render_html_form(
         get_lookup()
         .get_template("form_data.mako")
         .render(
-            selections1=_option_groups(_with_extra(selections1, selections1b)),
-            selections2=_option_groups(_with_extra(selections2, selections2b)),
+            selections1=_option_groups_with_extra(selections1, selections1b),
+            selections2=_option_groups_with_extra(selections2, selections2b),
             selected1=set(_event_names(select1, select1b)),
             selected2=set(_event_names(select2, select2b)),
             # Unique per render, so <label for> works with several forms on a page.
@@ -178,17 +179,22 @@ def render_html_form(
     )
 
 
-OptionGroup = tuple[str | None, list[tuple[str, str]]]
+# (title, section, [(label, event), ...]); searching matches the section name.
+OptionGroup = tuple[str | None, str, list[tuple[str, str]]]
 # A (label, event) pair, or a '---' / '--- Title' separator.
 Selection = str | Sequence[Any]
 
 
-def _with_extra(
+def _option_groups_with_extra(
     selections: Sequence[Selection], extra: Sequence[Selection] | None
-) -> list[Selection]:
-    """`selections` plus any options from `extra` it doesn't already offer."""
+) -> list[OptionGroup]:
+    """Groups for `selections`, then any options from `extra` it doesn't offer.
+
+    The extras get groups of their own, so they never join the last section.
+    """
+    groups = _option_groups(selections)
     if not extra:
-        return list(selections)
+        return groups
     _option_groups(extra)  # reject malformed entries before any are dropped below
     offered = {item[1] for item in selections if not isinstance(item, str)}
     added: list[Selection] = []
@@ -198,19 +204,20 @@ def _with_extra(
         elif item[1] not in offered:  # also drops repeats within `extra`
             offered.add(item[1])
             added.append(item)
-    if all(isinstance(item, str) for item in added):
-        return list(selections)
-    return [*selections, "---", *added]
+    return groups + _option_groups(["---", *added])
 
 
 def _option_groups(selections: Iterable[Selection]) -> list[OptionGroup]:
-    """Split a flat selections list into `(title, [(label, event), ...])` groups.
+    """Split a flat selections list into `(title, section, options)` groups.
 
     Options before the first separator get `None` as their title and render
-    outside any `<optgroup>`. A bare `'---'` starts an untitled group. Empty
-    groups (consecutive or trailing separators) are dropped.
+    outside any `<optgroup>`. A `'--- Title'` starts a section. A bare `'---'`
+    starts an untitled group, drawn as a divider inside the current section,
+    whose events still match the section's name when searching. Empty groups
+    (consecutive or trailing separators) are dropped.
     """
-    groups: list[OptionGroup] = [(None, [])]
+    groups: list[OptionGroup] = [(None, "", [])]
+    section = ""
     for item in selections:
         if isinstance(item, str):
             if not item.startswith("---"):
@@ -218,10 +225,14 @@ def _option_groups(selections: Iterable[Selection]) -> list[OptionGroup]:
                     "Cohort selections must be (label, event) pairs or '---' "
                     f"separators, got {item!r}"
                 )
-            groups.append((item.lstrip("-").strip(), []))
+            title = item.lstrip("-").strip()
+            if not title and groups[-1][0] is not None and not groups[-1][2]:
+                continue  # a divider right after a separator would hide its title
+            section = title or section
+            groups.append((title, section, []))
         else:
-            groups[-1][1].append((str(item[0]), str(item[1])))
-    return [group for group in groups if group[1]]
+            groups[-1][2].append((str(item[0]), str(item[1])))
+    return [group for group in groups if group[2]]
 
 
 def render_html_data(
