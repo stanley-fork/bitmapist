@@ -1,6 +1,6 @@
 [project]
 name = "bitmapist"
-version = "4.0"
+version = "4.1"
 description = "Implements a powerful analytics library using Redis bitmaps."
 authors = [
     { name = "Amir Salihefendic", email = "dev@doist.com" },
