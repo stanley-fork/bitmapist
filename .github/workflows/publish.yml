@@ -53,4 +53,12 @@ jobs:
         working-directory: ${{ runner.temp }}
         run: |
           version=$(cd "$GITHUB_WORKSPACE" && uv version --short)
-          uv run --isolated --no-project --refresh-package bitmapist --with "bitmapist==$version" -- python -I -c "import bitmapist"
+          # PyPI's index can take a moment to list a release after upload.
+          for attempt in 1 2 3 4 5 6; do
+            if uv run --isolated --no-project --refresh-package bitmapist --with "bitmapist==$version" -- python -I -c "import bitmapist"; then
+              exit 0
+            fi
+            echo "bitmapist $version isn't installable from PyPI yet (attempt $attempt of 6); retrying in 20s"
+            sleep 20
+          done
+          exit 1
