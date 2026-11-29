@@ -315,6 +315,8 @@ print(html_data)
 # but to make things more clear I have filled them in directly
 ```
 
+With hundreds of events, group them: a `'--- Title'` entry in a `selections*` list starts a named group (shown as a header in the searchable dropdown, and matched when searching), and a bare `'---'` starts an untitled one. The form HTML-escapes labels, event names, group titles and `action_url`, so pass them raw.
+
 This will render something similar to this:
 
 ![bitmapist cohort screenshot](https://raw.githubusercontent.com/todoist/bitmapist/master/static/cohort_screenshot.png "bitmapist cohort screenshot")

@@ -122,7 +122,10 @@ def render_html_form(
     Render a HTML form that can be used to query the data in bitmapist.
 
     :param :action_url The action URL of the <form> element. The form will always to a GET request.
-    :param :selections1 A list of selections that the user can filter by, example `[ ('Are Active', 'active'), ]`
+    :param :selections1 A list of selections that the user can filter by, example `[ ('Are Active', 'active'), ]`.
+        A `'---'` string starts a new group; `'--- Title'` names it, which shows a
+        header in the dropdown and makes the title searchable. The same applies to
+        the other `selections*` lists.
     :param :selections1b Extra selections, used with the first selection, example `[ ('in US', 'country:US'), ]`
     :param :selections2 A list of selections that the user can filter by, example `[ ('Played song', 'song:play'), ]`
     :param :selections2b Extra selections, used with the second selection, example `[ ('Playlist', 'playlist:new'), ]`
@@ -152,10 +155,10 @@ def render_html_form(
         get_lookup()
         .get_template("form_data.mako")
         .render(
-            selections1=selections1,
-            selections1b=selections1b_c,
-            selections2=selections2,
-            selections2b=selections2b_c,
+            selections1=_option_groups(selections1),
+            selections1b=_option_groups(selections1b_c),
+            selections2=_option_groups(selections2),
+            selections2b=_option_groups(selections2b_c),
             time_group=time_group,
             select1=select1,
             select1b=select1b,
@@ -173,6 +176,30 @@ def render_html_form(
             tom_select_js=_read_vendor_asset(_TOM_SELECT_JS) if include_assets else "",
         )
     )
+
+
+OptionGroup = tuple[Optional[str], list[tuple[str, str]]]
+
+
+def _option_groups(selections) -> list[OptionGroup]:
+    """Split a flat selections list into `(title, [(label, event), ...])` groups.
+
+    Options before the first separator get `None` as their title and render
+    outside any `<optgroup>`. A bare `'---'` starts an untitled group. Empty
+    groups (consecutive or trailing separators) are dropped.
+    """
+    groups: list[OptionGroup] = [(None, [])]
+    for item in selections:
+        if isinstance(item, str):
+            if not item.startswith("---"):
+                raise ValueError(
+                    "Cohort selections must be (label, event) pairs or '---' "
+                    f"separators, got {item!r}"
+                )
+            groups.append((item.lstrip("-").strip(), []))
+        else:
+            groups[-1][1].append((str(item[0]), str(item[1])))
+    return [group for group in groups if group[1]]
 
 
 def render_html_data(

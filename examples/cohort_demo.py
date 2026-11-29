@@ -189,9 +189,9 @@ GROUPS: list[tuple[str, list[tuple[str, str]]]] = [
         ],
     ),
     (
-        "Integrations",
+        "Integrations & add-ons",
         [
-            ("Calendar sync enabled", "integration:calendar"),
+            ("Calendar sync <beta>", "integration:calendar"),
             ("Email add-on installed", "integration:email"),
             ("Chat integration installed", "integration:chat"),
         ],
@@ -216,9 +216,8 @@ ALL_EVENTS = {event for _, options in GROUPS for _, event in options}
 def selections() -> list:
     """The catalog in the shape `render_html_form` takes."""
     out: list = []
-    for i, (_, options) in enumerate(GROUPS):
-        if i:
-            out.append("---")
+    for title, options in GROUPS:
+        out.append(f"--- {title}")
         out.extend(options)
     return out
 

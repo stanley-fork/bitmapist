@@ -119,3 +119,58 @@ def test_render_html_form_can_suppress_assets():
     assert "Tom Select v2.3.1" not in html  # library not re-emitted
     assert "cohort-event-select" in html  # form still rendered
     assert "new TomSelect" in html  # initializer still present (uses page-level lib)
+
+
+def _select(html, name):
+    """The markup of one <select> in a rendered form."""
+    start = html.index(f'<select name="{name}"')
+    return html[start : html.index("</select>", start)]
+
+
+def test_render_html_form_groups_options():
+    """Separators become <optgroup>s; a '--- Title' names the group.
+
+    Options before the first separator stay outside any group, a bare '---'
+    starts an untitled group, and empty groups are dropped.
+    """
+    html = render_html_form(
+        action_url="/",
+        selections1=[
+            ("Active", "active"),
+            "--- Billing",
+            ("Upgraded", "billing:upgraded"),
+            "---",
+            "---",
+            ("Deleted", "user:deleted"),
+            "---",
+        ],
+    )
+    select1 = _select(html, "select1")
+    assert select1.count("<optgroup") == 2
+    assert select1.index('value="active"') < select1.index('<optgroup label="Billing">')
+    assert select1.index('<optgroup label="Billing">') < select1.index(
+        'value="billing:upgraded"'
+    )
+    assert 'value="billing:upgraded" data-group="Billing"' in select1
+    assert select1.index('<optgroup label="">') < select1.index('value="user:deleted"')
+
+
+def test_render_html_form_escapes_labels_values_and_titles():
+    """Callers pass raw strings; the form escapes them and still selects by raw key."""
+    html = render_html_form(
+        action_url="/cohort?a=1&b=<2>",
+        selections1=["--- R&D", ("Tom & <Jerry>", 'a&"b')],
+        select1='a&"b',
+    )
+    assert 'action="/cohort?a=1&amp;b=&lt;2&gt;"' in html
+    assert '<optgroup label="R&amp;D">' in html
+    assert ">Tom &amp; &lt;Jerry&gt;</option>" in html
+    assert "<Jerry>" not in html
+    assert 'value="a&amp;&#34;b" data-group="R&amp;D" selected="selected"' in _select(
+        html, "select1"
+    )
+
+
+def test_render_html_form_rejects_unknown_entries():
+    with pytest.raises(ValueError, match="'---' separators"):
+        render_html_form(action_url="/", selections1=[("Active", "active"), "oops"])
