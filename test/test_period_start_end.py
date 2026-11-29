@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pytest
 
@@ -16,6 +16,6 @@ import bitmapist
     ],
 )
 def test_period_start_end(cls):
-    dt = datetime(2014, 1, 1, 8, 30, tzinfo=timezone.utc)
+    dt = datetime(2014, 1, 1, 8, 30, tzinfo=UTC)
     ev = cls.from_date("foo", dt)
     assert ev.period_start() <= dt <= ev.period_end()

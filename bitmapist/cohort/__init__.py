@@ -64,10 +64,10 @@ Get the data and render it via HTML::
 
 import json
 import math
-from collections.abc import Iterable, Sequence
-from datetime import date, datetime, timedelta, timezone
+from collections.abc import Callable, Iterable, Sequence
+from datetime import UTC, date, datetime, timedelta
 from os import path
-from typing import Any, Callable, Literal, Optional, Union
+from typing import Any, Literal
 from uuid import uuid4
 
 from dateutil.relativedelta import relativedelta
@@ -119,7 +119,7 @@ def render_html_form(
     as_percent: bool = True,
     num_results: int = 31,
     num_of_rows: int = 12,
-    start_date: Optional[str] = None,
+    start_date: str | None = None,
     include_assets: bool = True,
 ):
     """
@@ -178,13 +178,13 @@ def render_html_form(
     )
 
 
-OptionGroup = tuple[Optional[str], list[tuple[str, str]]]
+OptionGroup = tuple[str | None, list[tuple[str, str]]]
 # A (label, event) pair, or a '---' / '--- Title' separator.
-Selection = Union[str, Sequence[Any]]
+Selection = str | Sequence[Any]
 
 
 def _with_extra(
-    selections: Sequence[Selection], extra: Optional[Sequence[Selection]]
+    selections: Sequence[Selection], extra: Sequence[Selection] | None
 ) -> list[Selection]:
     """`selections` plus any options from `extra` it doesn't already offer."""
     if not extra:
@@ -230,7 +230,7 @@ def render_html_data(
     time_group: Literal["days", "weeks", "months", "years"] = "days",
     num_results: int = 31,
     num_of_rows: int = 12,
-    start_date: Optional[str] = None,
+    start_date: str | None = None,
 ):
     """
     Render's data as HTML, inside a TABLE element, with a collapsible
@@ -327,7 +327,7 @@ def _chart_data(
     as_percent: bool,
     time_group: str,
     num_of_rows: int,
-    now: Optional[datetime] = None,
+    now: datetime | None = None,
 ) -> dict[str, Any]:
     """What the Visualize charts plot, derived from `get_dates_data` rows.
 
@@ -335,7 +335,7 @@ def _chart_data(
     marked). `complete` counts the leading periods that have ended; `average`
     is the equal-weight mean of each period's complete, non-empty values.
     """
-    now = now or datetime.now(tz=timezone.utc)
+    now = now or datetime.now(tz=UTC)
     periods = int(num_of_rows) + 1
     rows = []
     for start, size, *cells in dates_data:
@@ -428,7 +428,7 @@ def render_csv_data(
     time_group: Literal["days", "weeks", "months", "years"] = "days",
     num_results: int = 31,
     num_of_rows: int = 12,
-    start_date: Optional[str] = None,
+    start_date: str | None = None,
 ):
     """Render's data as CSV."""
     return (
@@ -458,7 +458,7 @@ def get_dates_data(
     as_percent: bool = True,
     num_results: int = 31,
     num_of_rows: int = 12,
-    start_date: Optional[str] = None,
+    start_date: str | None = None,
 ):
     """
     Fetch the data from bitmapist.
@@ -486,10 +486,10 @@ def get_dates_data(
         )
 
     if start_date:
-        now = datetime.strptime(start_date, "%Y-%m-%d").replace(tzinfo=timezone.utc)
+        now = datetime.strptime(start_date, "%Y-%m-%d").replace(tzinfo=UTC)
         now = now + timedelta(days=num_results - 1)
     else:
-        now = datetime.now(tz=timezone.utc)
+        now = datetime.now(tz=UTC)
 
     # Days
     if time_group == "days":
@@ -498,7 +498,7 @@ def get_dates_data(
         date_range = num_results
         now = now - timedelta(days=num_results - 1)
 
-        def timedelta_inc(delta: int) -> Union[relativedelta, timedelta]:
+        def timedelta_inc(delta: int) -> relativedelta | timedelta:
             return timedelta(days=delta)
 
     # Weeks
@@ -508,7 +508,7 @@ def get_dates_data(
         date_range = num_results
         now = now - relativedelta(weeks=num_results - 1)
 
-        def timedelta_inc(delta: int) -> Union[relativedelta, timedelta]:
+        def timedelta_inc(delta: int) -> relativedelta | timedelta:
             return relativedelta(weeks=delta)
 
     # Months
@@ -519,7 +519,7 @@ def get_dates_data(
         now = now - relativedelta(months=num_results - 1)
         now -= timedelta(days=now.day - 1)
 
-        def timedelta_inc(delta: int) -> Union[relativedelta, timedelta]:
+        def timedelta_inc(delta: int) -> relativedelta | timedelta:
             return relativedelta(months=delta)
 
     # Years
@@ -531,7 +531,7 @@ def get_dates_data(
         date_range = num_results
         now = now - relativedelta(years=num_results - 1)
 
-        def timedelta_inc(delta: int) -> Union[relativedelta, timedelta]:
+        def timedelta_inc(delta: int) -> relativedelta | timedelta:
             return relativedelta(years=delta)
 
     dates = []
@@ -671,7 +671,7 @@ def _year_events_fn(key: str, date: date, system: str):
     return _dispatch(key, cls, cls_args)
 
 
-_LOOKUP: Optional[TemplateLookup] = None
+_LOOKUP: TemplateLookup | None = None
 
 
 def get_lookup() -> TemplateLookup:

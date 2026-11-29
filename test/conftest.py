@@ -9,11 +9,14 @@ import time
 import warnings
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable
+from typing import TYPE_CHECKING
 
 import pytest
 
 from bitmapist import delete_all_events, get_redis, setup_redis
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 # Backend types
 BACKEND_REDIS = "redis"
@@ -320,7 +323,7 @@ def start_backend_server(command):
         stderr=devnull,
         close_fds=True,
     )
-    atexit.register(lambda: proc.terminate())
+    atexit.register(proc.terminate)
     return proc
 
 

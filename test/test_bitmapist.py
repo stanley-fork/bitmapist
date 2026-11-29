@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -19,7 +19,7 @@ from bitmapist import (
 def test_mark_with_diff_days():
     mark_event("active", 123, track_hourly=True)
 
-    now = datetime.now(tz=timezone.utc)
+    now = datetime.now(tz=UTC)
 
     # Month
     assert 123 in MonthEvents("active", now.year, now.month)
@@ -41,7 +41,7 @@ def test_mark_with_diff_days():
 
 
 def test_mark_unmark():
-    now = datetime.now(tz=timezone.utc)
+    now = datetime.now(tz=UTC)
 
     mark_event("active", 125)
     assert 125 in MonthEvents("active", now.year, now.month)
@@ -51,7 +51,7 @@ def test_mark_unmark():
 
 
 def test_mark_counts():
-    now = datetime.now(tz=timezone.utc)
+    now = datetime.now(tz=UTC)
 
     assert MonthEvents("active", now.year, now.month).get_count() == 0
 
@@ -62,7 +62,7 @@ def test_mark_counts():
 
 
 def test_mark_iter():
-    now = datetime.now(tz=timezone.utc)
+    now = datetime.now(tz=UTC)
     ev = MonthEvents("active", now.year, now.month)
 
     assert list(ev) == []
@@ -76,7 +76,7 @@ def test_mark_iter():
 
 
 def test_different_dates():
-    now = datetime.now(tz=timezone.utc)
+    now = datetime.now(tz=UTC)
     yesterday = now - timedelta(days=1)
 
     mark_event("active", 123, now=now)
@@ -91,7 +91,7 @@ def test_different_dates():
 
 
 def test_different_buckets():
-    now = datetime.now(tz=timezone.utc)
+    now = datetime.now(tz=UTC)
 
     mark_event("active", 123)
     mark_event("tasks:completed", 23232)
@@ -101,7 +101,7 @@ def test_different_buckets():
 
 
 def test_bit_operations():
-    now = datetime.now(tz=timezone.utc)
+    now = datetime.now(tz=UTC)
     last_month = now - timedelta(days=30)
 
     # 123 has been active for two months
@@ -159,7 +159,7 @@ def test_bit_operations():
 
 
 def test_bit_operations_complex():
-    now = datetime.now(tz=timezone.utc)
+    now = datetime.now(tz=UTC)
     tom = now + timedelta(days=1)
 
     mark_event("task1", 111, now=now)
@@ -188,7 +188,7 @@ def test_bit_operations_complex():
 
 
 def test_bitop_key_sharing():
-    today = datetime.now(tz=timezone.utc)
+    today = datetime.now(tz=UTC)
 
     mark_event("task1", 111, now=today)
     mark_event("task2", 111, now=today)
@@ -210,7 +210,7 @@ def test_bitop_key_sharing():
 
 
 def test_events_marked():
-    now = datetime.now(tz=timezone.utc)
+    now = datetime.now(tz=UTC)
 
     assert MonthEvents("active", now.year, now.month).get_count() == 0
     assert MonthEvents("active", now.year, now.month).has_events_marked() is False

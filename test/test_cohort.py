@@ -1,5 +1,5 @@
 import json
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 
 import pytest
 
@@ -20,7 +20,7 @@ from bitmapist.cohort import (
 
 @pytest.fixture
 def events():
-    today = datetime.now(tz=timezone.utc)
+    today = datetime.now(tz=UTC)
     tomorrow = today + timedelta(days=1)
 
     mark_event("signup", 111, now=today)
@@ -235,7 +235,7 @@ def test_render_html_form_labels_each_picker_uniquely():
 
 def test_cohort_third_event_narrows_each_side():
     """Every event on a side counts, not just the first two."""
-    today = datetime.now(tz=timezone.utc)
+    today = datetime.now(tz=UTC)
     tomorrow = today + timedelta(days=1)
     for uid in (1, 2, 3):
         mark_event("signup", uid, now=today)
@@ -308,11 +308,11 @@ def test_render_html_form_uses_one_multi_select_per_side():
     assert 'value="country:US" data-group="" selected="selected"' in select2
 
 
-NOW = datetime(2026, 11, 25, 9, 30, tzinfo=timezone.utc)  # a Wednesday
+NOW = datetime(2026, 11, 25, 9, 30, tzinfo=UTC)  # a Wednesday
 
 
 def _utc(*args):
-    return datetime(*args, tzinfo=timezone.utc)
+    return datetime(*args, tzinfo=UTC)
 
 
 @pytest.mark.parametrize(
@@ -494,7 +494,7 @@ def test_compare_with_one_cohort_per_side():
 def test_chart_data_spread_and_key_periods():
     rows = [
         [_utc(2026, 11, d), 10, 100.0, v]
-        for d, v in zip(range(1, 6), [10, 20, 30, 40, None])
+        for d, v in zip(range(1, 6), [10, 20, 30, 40, None], strict=False)
     ]
     rows[-1][3] = ""  # a gap is not a value
     data = _chart_data(iter(rows), True, "days", num_of_rows=1, now=NOW)

@@ -36,7 +36,7 @@ import tempfile
 import time
 from collections import defaultdict
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from html import escape
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from typing import Any
@@ -348,7 +348,7 @@ def generate(days: int, signups: int, seed: int) -> dict[str, dict[date, int]]:
     """Return {event: {day: user bitmap}} for `days` days ending today."""
     masks = Masks(seed)
     rng = masks.rng
-    today = datetime.now(tz=timezone.utc).date()
+    today = datetime.now(tz=UTC).date()
     first = today - timedelta(days=days - 1)
     # Retention improves for cohorts after this day, so the charts have a story.
     launch = today - timedelta(days=min(75, days // 3))
@@ -379,6 +379,7 @@ def generate(days: int, signups: int, seed: int) -> dict[str, dict[date, int]]:
         zip(
             [c for _, c, _ in LANGUAGES],
             masks.partition(total, [s for _, _, s in LANGUAGES]),
+            strict=False,
         )
     )
     invited = masks.density(total, 0.12)

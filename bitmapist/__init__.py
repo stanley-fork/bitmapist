@@ -33,7 +33,7 @@ Setting things up::
     from datetime import datetime, timedelta
     from bitmapist import mark_event, MonthEvents
 
-    now = datetime.now(tz=timezone.utc)
+    now = datetime.now(tz=UTC)
     last_month = now - timedelta(days=30)
 
 Mark user 123 as active::
@@ -86,8 +86,8 @@ import abc
 import calendar
 import threading
 from collections import defaultdict
-from datetime import date, datetime, timedelta, timezone
-from typing import TYPE_CHECKING, Any, Optional, Union
+from datetime import UTC, date, datetime, timedelta
+from typing import TYPE_CHECKING, Any
 
 import redis
 
@@ -128,7 +128,7 @@ def setup_redis(name: str, host: str, port: int, **kw: Any) -> None:
     SYSTEMS[name] = redis_client(host=host, port=port, **kw)
 
 
-def get_redis(system: str = "default") -> Union[Redis, Pipeline]:
+def get_redis(system: str = "default") -> Redis | Pipeline:
     """
     Get a redis-py client instance with entry `system`.
 
@@ -147,9 +147,9 @@ def mark_event(
     event_name: str,
     uuid: int,
     system: str = "default",
-    now: Optional[datetime] = None,
-    track_hourly: Optional[bool] = None,
-    track_unique: Optional[bool] = None,
+    now: datetime | None = None,
+    track_hourly: bool | None = None,
+    track_unique: bool | None = None,
     use_pipeline: bool = True,
 ) -> None:
     """
@@ -161,7 +161,7 @@ def mark_event(
     :param :system The Redis system to use (string, Redis instance, or Pipeline
         instance).
     :param :now Which date should be used as a reference point, default is
-        `datetime.now(tz=timezone.utc)`
+        `datetime.now(tz=UTC)`
     :param :track_hourly Should hourly stats be tracked, defaults to
         bitmapist.TRACK_HOURLY
     :param :track_unique Should unique stats be tracked, defaults to
@@ -188,9 +188,9 @@ def unmark_event(
     event_name: str,
     uuid: int,
     system: str = "default",
-    now: Optional[datetime] = None,
-    track_hourly: Optional[bool] = None,
-    track_unique: Optional[bool] = None,
+    now: datetime | None = None,
+    track_hourly: bool | None = None,
+    track_unique: bool | None = None,
     use_pipeline: bool = True,
 ) -> None:
     _mark(
@@ -202,7 +202,7 @@ def _mark(
     event_name,
     uuid: int,
     system="default",
-    now: Optional[datetime] = None,
+    now: datetime | None = None,
     track_hourly=None,
     track_unique=None,
     use_pipeline: bool = True,
@@ -213,7 +213,7 @@ def _mark(
     if track_unique is None:
         track_unique = TRACK_UNIQUE
     if now is None:
-        now = datetime.now(tz=timezone.utc)
+        now = datetime.now(tz=UTC)
 
     obj_classes: list[
         type[MonthEvents]
@@ -504,14 +504,12 @@ class YearEvents(GenericPeriodEvents):
     """
 
     @classmethod
-    def from_date(
-        cls, event_name, dt: Optional[date | datetime] = None, system="default"
-    ):
-        dt = dt or datetime.now(tz=timezone.utc)
+    def from_date(cls, event_name, dt: date | datetime | None = None, system="default"):
+        dt = dt or datetime.now(tz=UTC)
         return cls(event_name, dt.year, system=system)
 
     def __init__(self, event_name, year=None, system="default"):
-        now = datetime.now(tz=timezone.utc)
+        now = datetime.now(tz=UTC)
         self.event_name = event_name
         self.year = not_none(year, now.year)
         self.system = system
@@ -524,10 +522,10 @@ class YearEvents(GenericPeriodEvents):
         return self.__class__(self.event_name, self.year + value, self.system)
 
     def period_start(self):
-        return datetime(self.year, 1, 1, tzinfo=timezone.utc)
+        return datetime(self.year, 1, 1, tzinfo=UTC)
 
     def period_end(self):
-        return datetime(self.year, 12, 31, 23, 59, 59, 999999, tzinfo=timezone.utc)
+        return datetime(self.year, 12, 31, 23, 59, 59, 999999, tzinfo=UTC)
 
 
 class MonthEvents(GenericPeriodEvents):
@@ -540,15 +538,13 @@ class MonthEvents(GenericPeriodEvents):
     """
 
     @classmethod
-    def from_date(
-        cls, event_name, dt: Optional[date | datetime] = None, system="default"
-    ):
-        dt = dt or datetime.now(tz=timezone.utc)
+    def from_date(cls, event_name, dt: date | datetime | None = None, system="default"):
+        dt = dt or datetime.now(tz=UTC)
         return cls(event_name, dt.year, dt.month, system=system)
 
     def __init__(self, event_name, year=None, month=None, system="default"):
         super().__init__(event_name, system=system)
-        now = datetime.now(tz=timezone.utc)
+        now = datetime.now(tz=UTC)
         self.year = not_none(year, now.year)
         self.month = not_none(month, now.month)
         self.redis_key = _prefix_key(event_name, f"{self.year}-{self.month}")
@@ -558,13 +554,11 @@ class MonthEvents(GenericPeriodEvents):
         return self.__class__(self.event_name, year, month, self.system)
 
     def period_start(self):
-        return datetime(self.year, self.month, 1, tzinfo=timezone.utc)
+        return datetime(self.year, self.month, 1, tzinfo=UTC)
 
     def period_end(self):
         _, day = calendar.monthrange(self.year, self.month)
-        return datetime(
-            self.year, self.month, day, 23, 59, 59, 999999, tzinfo=timezone.utc
-        )
+        return datetime(self.year, self.month, day, 23, 59, 59, 999999, tzinfo=UTC)
 
 
 class WeekEvents(GenericPeriodEvents):
@@ -580,16 +574,16 @@ class WeekEvents(GenericPeriodEvents):
     def from_date(
         cls,
         event_name: str,
-        dt: Optional[date | datetime] = None,
+        dt: date | datetime | None = None,
         system: str = "default",
     ):
-        dt = dt or datetime.now(tz=timezone.utc)
+        dt = dt or datetime.now(tz=UTC)
         dt_year, dt_week, _ = dt.isocalendar()
         return cls(event_name, dt_year, dt_week, system=system)
 
     def __init__(self, event_name: str, year=None, week=None, system="default"):
         super().__init__(event_name, system=system)
-        now = datetime.now(tz=timezone.utc)
+        now = datetime.now(tz=UTC)
         now_year, now_week, _ = now.isocalendar()
         self.year = not_none(year, now_year)
         self.week = not_none(week, now_week)
@@ -602,11 +596,11 @@ class WeekEvents(GenericPeriodEvents):
 
     def period_start(self):
         s = iso_to_gregorian(self.year, self.week, 1)  # mon
-        return datetime(s.year, s.month, s.day, tzinfo=timezone.utc)
+        return datetime(s.year, s.month, s.day, tzinfo=UTC)
 
     def period_end(self):
         e = iso_to_gregorian(self.year, self.week, 7)  # mon
-        return datetime(e.year, e.month, e.day, 23, 59, 59, 999999, tzinfo=timezone.utc)
+        return datetime(e.year, e.month, e.day, 23, 59, 59, 999999, tzinfo=UTC)
 
 
 class DayEvents(GenericPeriodEvents):
@@ -620,14 +614,14 @@ class DayEvents(GenericPeriodEvents):
 
     @classmethod
     def from_date(
-        cls, event_name: str, dt: Optional[date | datetime] = None, system="default"
+        cls, event_name: str, dt: date | datetime | None = None, system="default"
     ):
-        dt = dt or datetime.now(tz=timezone.utc)
+        dt = dt or datetime.now(tz=UTC)
         return cls(event_name, dt.year, dt.month, dt.day, system=system)
 
     def __init__(self, event_name, year=None, month=None, day=None, system="default"):
         super().__init__(event_name, system=system)
-        now = datetime.now(tz=timezone.utc)
+        now = datetime.now(tz=UTC)
         self.year = not_none(year, now.year)
         self.month = not_none(month, now.month)
         self.day = not_none(day, now.day)
@@ -638,12 +632,10 @@ class DayEvents(GenericPeriodEvents):
         return self.__class__(self.event_name, dt.year, dt.month, dt.day, self.system)
 
     def period_start(self) -> datetime:
-        return datetime(self.year, self.month, self.day, tzinfo=timezone.utc)
+        return datetime(self.year, self.month, self.day, tzinfo=UTC)
 
     def period_end(self) -> datetime:
-        return datetime(
-            self.year, self.month, self.day, 23, 59, 59, 999999, tzinfo=timezone.utc
-        )
+        return datetime(self.year, self.month, self.day, 23, 59, 59, 999999, tzinfo=UTC)
 
 
 class HourEvents(GenericPeriodEvents):
@@ -656,23 +648,21 @@ class HourEvents(GenericPeriodEvents):
     """
 
     @classmethod
-    def from_date(
-        cls, event_name: str, dt: Optional[datetime] = None, system="default"
-    ):
-        dt = dt or datetime.now(tz=timezone.utc)
+    def from_date(cls, event_name: str, dt: datetime | None = None, system="default"):
+        dt = dt or datetime.now(tz=UTC)
         return cls(event_name, dt.year, dt.month, dt.day, dt.hour, system=system)
 
     def __init__(
         self,
         event_name: str,
-        year: Optional[int] = None,
-        month: Optional[int] = None,
-        day: Optional[int] = None,
-        hour: Optional[int] = None,
+        year: int | None = None,
+        month: int | None = None,
+        day: int | None = None,
+        hour: int | None = None,
         system: str = "default",
     ):
         super().__init__(event_name, system=system)
-        now = datetime.now(tz=timezone.utc)
+        now = datetime.now(tz=UTC)
         self.year = not_none(year, now.year)
         self.month = not_none(month, now.month)
         self.day = not_none(day, now.day)
@@ -683,14 +673,14 @@ class HourEvents(GenericPeriodEvents):
 
     def delta(self, value):
         dt = datetime(
-            self.year, self.month, self.day, self.hour, tzinfo=timezone.utc
+            self.year, self.month, self.day, self.hour, tzinfo=UTC
         ) + timedelta(hours=value)
         return self.__class__(
             self.event_name, dt.year, dt.month, dt.day, dt.hour, self.system
         )
 
     def period_start(self) -> datetime:
-        return datetime(self.year, self.month, self.day, self.hour, tzinfo=timezone.utc)
+        return datetime(self.year, self.month, self.day, self.hour, tzinfo=UTC)
 
     def period_end(self) -> datetime:
         return datetime(
@@ -701,7 +691,7 @@ class HourEvents(GenericPeriodEvents):
             59,
             59,
             999999,
-            tzinfo=timezone.utc,
+            tzinfo=UTC,
         )
 
 
