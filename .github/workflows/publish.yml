@@ -10,6 +10,9 @@ jobs:
   build-test:
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    # PyPI only trusts this workflow in the `pypi` environment, which only
+    # v* tags can deploy to (repo settings), so other refs can't publish.
+    environment: pypi
     permissions:
       contents: read
       # PyPI trusted publishing: uv exchanges this OIDC token for a
