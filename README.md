@@ -339,6 +339,7 @@ It seeds ~200 days of synthetic events into a throwaway Redis and serves the for
 
 If you want to read more about bitmaps please read following:
 
+- https://www.doist.dev/bitmapist/
 - http://blog.getspool.com/2011/11/29/fast-easy-realtime-metrics-using-redis-bitmaps/
 - http://redis.io/commands/setbit
 - http://en.wikipedia.org/wiki/Bit_array
