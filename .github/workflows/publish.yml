@@ -17,11 +17,26 @@ jobs:
         uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
         with:
           version: "latest"
-          python-version: "3.11"
+          # reuse (below) needs 3.10+; CI's license-compliance job uses 3.13.
+          python-version: "3.13"
 
       - name: Build package
         run: |
           uv build
+
+      # The same checks as CI's license-compliance job, on the exact files
+      # about to be uploaded: a failure here stops the release.
+      - name: Validate REUSE metadata
+        run: uv run --locked reuse lint
+
+      - name: Verify distributed license files
+        run: uv run --locked python scripts/verify_distribution_licenses.py dist/*
+
+      # Outside the checkout and with -I, so this imports the built wheel and
+      # not the source tree next to it. A broken wheel never reaches PyPI.
+      - name: Check the built wheel imports
+        working-directory: ${{ runner.temp }}
+        run: uv run --isolated --no-project --with "$GITHUB_WORKSPACE"/dist/*.whl -- python -I -c "import bitmapist"
 
       - name: Publish to PyPI
         env:
@@ -31,5 +46,7 @@ jobs:
           uv publish
 
       - name: Check published package
+        working-directory: ${{ runner.temp }}
         run: |
-          uv run --with bitmapist==$(uv version --short) --no-project -- python -c "import bitmapist"
+          version=$(cd "$GITHUB_WORKSPACE" && uv version --short)
+          uv run --isolated --no-project --refresh-package bitmapist --with "bitmapist==$version" -- python -I -c "import bitmapist"
