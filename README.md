@@ -52,9 +52,17 @@ Setting things up:
 
 ```python
 from datetime import datetime, timedelta, timezone
-from bitmapist import setup_redis, delete_all_events, mark_event,\
-                      MonthEvents, WeekEvents, DayEvents, HourEvents,\
-                      BitOpAnd, BitOpOr
+from bitmapist import (
+    setup_redis,
+    delete_all_events,
+    mark_event,
+    MonthEvents,
+    WeekEvents,
+    DayEvents,
+    HourEvents,
+    BitOpAnd,
+    BitOpOr,
+)
 
 now = datetime.now(tz=timezone.utc)
 last_month = now - timedelta(days=30)
@@ -63,29 +71,29 @@ last_month = now - timedelta(days=30)
 Mark user 123 as active and has played a song:
 
 ```python
-mark_event('active', 123)
-mark_event('song:played', 123)
+mark_event("active", 123)
+mark_event("song:played", 123)
 ```
 
 Answer if user 123 has been active this month:
 
 ```python
-assert 123 in MonthEvents('active', now.year, now.month)
-assert 123 in MonthEvents('song:played', now.year, now.month)
-assert MonthEvents('active', now.year, now.month).has_events_marked() == True
+assert 123 in MonthEvents("active", now.year, now.month)
+assert 123 in MonthEvents("song:played", now.year, now.month)
+assert MonthEvents("active", now.year, now.month).has_events_marked() == True
 ```
 
 How many users have been active this week?:
 
 ```python
 iso_year, iso_week, _ = now.isocalendar()
-print(len(WeekEvents('active', iso_year, iso_week)))
+print(len(WeekEvents("active", iso_year, iso_week)))
 ```
 
 Iterate over all users active this week:
 
 ```python
-for uid in WeekEvents('active'):
+for uid in WeekEvents("active"):
     print(uid)
 ```
 
@@ -95,25 +103,21 @@ arguments. Events will be populated with current time automatically.
 For example, these two calls are equivalent:
 
 ```python
-
-MonthEvents('active') == MonthEvents('active', now.year, now.month)
-
+MonthEvents("active") == MonthEvents("active", now.year, now.month)
 ```
 
 Additionally, for the sake of uniformity, you can create an event from
 any datetime object with a `from_date` static method.
 
 ```python
-
-MonthEvents('active').from_date(now) == MonthEvents('active', now.year, now.month)
-
+MonthEvents("active").from_date(now) == MonthEvents("active", now.year, now.month)
 ```
 
 Get the list of these users (user ids):
 
 ```python
 iso_year, iso_week, _ = now.isocalendar()
-print(list(WeekEvents('active', iso_year, iso_week)))
+print(list(WeekEvents("active", iso_year, iso_week)))
 ```
 
 There are special methods `prev` and `next` returning "sibling" events and
@@ -123,12 +127,10 @@ more than one step. Uniform API allows you to use all types of base events
 (from hour to year) with the same code.
 
 ```python
-
 current_month = MonthEvents()
 prev_month = current_month.prev()
 next_month = current_month.next()
 year_ago = current_month.delta(-12)
-
 ```
 
 Every event object has `period_start` and `period_end` methods to find a
@@ -136,24 +138,23 @@ time span of the event. This can be useful for caching values when the caching
 of "events in future" is not desirable:
 
 ```python
-
-ev = MonthEvent('active', dt)
+ev = MonthEvent("active", dt)
 if ev.period_end() < now:
-    cache.set('active_users_<...>', len(ev))
-
+    cache.set("active_users_<...>", len(ev))
 ```
 
 As something new tracking hourly is disabled (to save memory!) To enable it as default do::
 
 ```python
 import bitmapist
+
 bitmapist.TRACK_HOURLY = True
 ```
 
 Additionally you can supply an extra argument to `mark_event` to bypass the default value::
 
 ```python
-mark_event('active', 123, track_hourly=False)
+mark_event("active", 123, track_hourly=False)
 ```
 
 ### Unique events
@@ -168,10 +169,9 @@ You can combine unique events with other types of events.
 A/B testing example:
 
 ```python
-
-active_today = DailyEvents('active')
-a = UniqueEvents('signup_form:classic')
-b = UniqueEvents('signup_form:new')
+active_today = DailyEvents("active")
+a = UniqueEvents("signup_form:classic")
+b = UniqueEvents("signup_form:new")
 
 print("Active users, signed up with classic form", len(active & a))
 print("Active users, signed up with new form", len(active & b))
@@ -180,20 +180,20 @@ print("Active users, signed up with new form", len(active & b))
 Generic filter example
 
 ```python
-
 def premium_up(uid):
     # called when user promoted to premium
     ...
-    mark_unique('premium', uid)
+    mark_unique("premium", uid)
 
 
 def premium_down(uid):
     # called when user loses the premium status
     ...
-    unmark_unique('premium', uid)
+    unmark_unique("premium", uid)
 
-active_today = DailyEvents('active')
-premium = UniqueEvents('premium')
+
+active_today = DailyEvents("active")
+premium = UniqueEvents("premium")
 
 # Add extra Karma for all premium users active today,
 # just because today is a special day
@@ -208,8 +208,7 @@ bitmapist events at the same time.
 def premium_up(uid):
     # called when user promoted to premium
     ...
-    mark_event('premium', uid, track_unique=True)
-
+    mark_event("premium", uid, track_unique=True)
 ```
 
 ### Perform bit operations
@@ -218,8 +217,8 @@ How many users that have been active last month are still active this month?
 
 ```python
 active_2_months = BitOpAnd(
-    MonthEvents('active', last_month.year, last_month.month),
-    MonthEvents('active', now.year, now.month)
+    MonthEvents("active", last_month.year, last_month.month),
+    MonthEvents("active", now.year, now.month),
 )
 print(len(active_2_months))
 
@@ -230,8 +229,8 @@ assert 123 in active_2_months
 Alternatively, you can use standard Python syntax for bitwise operations.
 
 ```python
-last_month_event = MonthEvents('active', last_month.year, last_month.month)
-this_month_event = MonthEvents('active', now.year, now.month)
+last_month_event = MonthEvents("active", last_month.year, last_month.month)
+this_month_event = MonthEvents("active", now.year, now.month)
 active_two_months = last_month_event & this_month_event
 ```
 
@@ -242,10 +241,10 @@ Work with nested bit operations (imagine what you can do with this ;-))!
 ```python
 active_2_months = BitOpAnd(
     BitOpAnd(
-        MonthEvents('active', last_month.year, last_month.month),
-        MonthEvents('active', now.year, now.month)
+        MonthEvents("active", last_month.year, last_month.month),
+        MonthEvents("active", now.year, now.month),
     ),
-    MonthEvents('active', now.year, now.month)
+    MonthEvents("active", now.year, now.month),
 )
 print(len(active_2_months))
 assert 123 in active_2_months
@@ -259,7 +258,7 @@ active_2_months.delete()
 If you want to permanently remove marked events for any time period you can use the `delete()` method:
 
 ```python
-last_month_event = MonthEvents('active', last_month.year, last_month.month)
+last_month_event = MonthEvents("active", last_month.year, last_month.month)
 last_month_event.delete()
 ```
 
@@ -273,8 +272,8 @@ When using Bit Operations (ie `BitOpAnd`) you can (and probably should) delete t
 
 ```python
 active_2_months = BitOpAnd(
-    MonthEvents('active', last_month.year, last_month.month),
-    MonthEvents('active', now.year, now.month)
+    MonthEvents("active", last_month.year, last_month.month),
+    MonthEvents("active", now.year, now.month),
 )
 # Delete the temporary AND operation
 active_2_months.delete()
@@ -296,18 +295,21 @@ Here's a simple example of how to generate a form and a rendering of the data yo
 from bitmapist import cohort
 
 html_form = cohort.render_html_form(
-    action_url='/_Cohort',
-    selections1=[ ('Are Active', 'user:active'), ],
-    selections2=[ ('Task completed', 'task:complete'), ]
+    action_url="/_Cohort",
+    selections1=[
+        ("Are Active", "user:active"),
+    ],
+    selections2=[
+        ("Task completed", "task:complete"),
+    ],
 )
 print(html_form)
 
-dates_data = cohort.get_dates_data(select1='user:active',
-                                   select2='task:complete',
-                                   time_group='days')
+dates_data = cohort.get_dates_data(
+    select1="user:active", select2="task:complete", time_group="days"
+)
 
-html_data = cohort.render_html_data(dates_data,
-                                    time_group='days')
+html_data = cohort.render_html_data(dates_data, time_group="days")
 
 print(html_data)
 
@@ -334,6 +336,12 @@ uv run python examples/cohort_demo.py
 ```
 
 It seeds ~200 days of synthetic events into a throwaway Redis and serves the form and results at http://127.0.0.1:8099/.
+
+### Upgrading to 4.0
+
+- Python 3.11 or newer.
+- The form's event pickers are multi-selects, so they submit repeated `select1` and `select2` parameters (`select1=a&select1=b`). Read them as lists (e.g. `request.args.getlist("select1")`, or a `list[str]` query parameter) and pass the lists on to `get_dates_data` and `render_html_form`. A handler that reads a single value keeps only one of the events.
+- `render_html_form` now escapes labels, event names, group titles and `action_url`. Stop escaping them yourself, or they'll show up escaped twice.
 
 ## References
 
