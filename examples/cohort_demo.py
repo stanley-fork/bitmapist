@@ -654,12 +654,19 @@ PAGE = """<!doctype html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Cohort demo</title>
 <style>
-  body {{ margin: 0; background: #ededed; font: 14px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: #202020; }}
-  header {{ padding: 16px 28px 0; }}
+  /* Styled like a typical internal admin page, so the fragment is seen the
+     way hosts embed it: fonts forced onto every div, a grey form panel and
+     the host's own submit button rule. */
+  body {{ margin: 0; padding: 1em 20px 3em; background: #eee; }}
+  body, div, td, th, h2, h3, h4 {{ font-family: sans-serif; font-size: small; color: #333; }}
+  a {{ color: #db4c3f; text-decoration: none; }}
+  a:hover {{ text-decoration: underline; }}
   header h1 {{ font-size: 16px; margin: 0 0 8px; }}
-  header nav a {{ margin-right: 14px; color: #246fe0; text-decoration: none; }}
-  header nav a:hover {{ text-decoration: underline; }}
-  main {{ margin: 16px 28px 40px; padding: 20px 24px; background: #fff; border: 1px solid #ccc; }}
+  header nav a {{ margin-right: 14px; }}
+  main {{ margin-top: 16px; padding: 20px 24px; background: #fff; border: 1px solid #ccc; }}
+  form.cohort_form {{ width: 100% !important; max-width: 1200px; }}
+  .cohort_form {{ background-color: #eee; padding: 8px 0; border-radius: 4px; margin-bottom: 16px; }}
+  .cohort_form input[type='submit'] {{ font-size: 14px; color: white; line-height: 1.7; border: 1px solid rgba(0, 0, 0, 0.1); border-radius: 3px; background-color: #555; padding: 5px 15px; }}
 </style>
 </head>
 <body>

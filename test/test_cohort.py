@@ -217,6 +217,22 @@ def test_cohort_needs_an_event_on_each_side():
         get_dates_data(select1="active", select2=[""])
 
 
+def test_render_html_form_labels_each_picker_uniquely():
+    """Each picker has its own <label for>, even with two forms on a page."""
+    first, second = (
+        render_html_form(action_url="/", selections1=[("Active", "active")])
+        for _ in range(2)
+    )
+    for html in (first, second):
+        ids = []
+        for name in ("select1", "select2"):
+            select = _select(html, name)
+            ids.append(select.split('id="', 1)[1].split('"', 1)[0])
+            assert f'<label class="cohort_lead" for="{ids[-1]}">' in html
+        assert ids[0] != ids[1]
+    assert _select(first, "select1") != _select(second, "select1")
+
+
 def test_cohort_third_event_narrows_each_side():
     """Every event on a side counts, not just the first two."""
     today = datetime.now(tz=timezone.utc)

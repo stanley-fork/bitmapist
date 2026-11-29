@@ -37,16 +37,25 @@ from datetime import timedelta
     border-top: 1px solid #aaa !important;
 }
 
+/* The chart colour; hosts can set --cohort-series on :root. */
 .cohort_viz {
     margin: 0 0 20px;
-    font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
-    color: #191919;
+    font: 13px/18px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    color: #202020;
+}
+
+/* Admin pages often set a font on every div; keep the charts' own. */
+.cohort_viz :where(div, span, p, h3, label, select, table, th, td) {
+    font-family: inherit;
+    font-size: inherit;
+    color: inherit;
 }
 
 .cohort_viz summary {
     cursor: pointer;
-    font-weight: 600;
     padding: 4px 0;
+    font-size: 14px;
+    font-weight: 600;
 }
 
 .cohort_charts {
@@ -65,8 +74,8 @@ from datetime import timedelta
     max-width: 615px;
     padding: 14px 16px 10px;
     background: #fff;
-    border: 1px solid rgba(11, 11, 11, 0.1);
-    border-radius: 8px;
+    border: 1px solid #eee;
+    border-radius: 12px;
 }
 
 .cohort_chart_head {
@@ -85,6 +94,18 @@ from datetime import timedelta
 .cohort_chart label {
     font-size: 12px;
     color: #666;
+}
+
+.cohort_chart select {
+    height: 28px;
+    margin-left: 6px;
+    padding: 0 28px 0 8px;
+    border: 1px solid #d3d3d3;
+    border-radius: 6px;
+    appearance: none;
+    background: #fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12'%3E%3Cpath d='M3 4.5l3 3 3-3' fill='none' stroke='%23666' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 8px center;
+    color: #202020;
+    font-size: 12px;
 }
 
 .cohort_chart_sub {
@@ -108,8 +129,10 @@ from datetime import timedelta
     overflow: visible;
 }
 
-.cohort_chart svg:focus {
-    outline: 2px solid #84b9f3;
+.cohort_chart svg:focus-visible,
+.cohort_chart select:focus-visible,
+.cohort_compare tr:focus-visible {
+    outline: 2px solid #666;
     outline-offset: 2px;
 }
 
@@ -120,7 +143,8 @@ from datetime import timedelta
 }
 
 .cohort_compare {
-    max-width: 1250px;
+    width: fit-content;
+    max-width: 100%;
     margin-bottom: 20px;
 }
 
@@ -135,7 +159,7 @@ from datetime import timedelta
 }
 
 .cohort_compare tr:hover {
-    background: #f9f7f5;
+    background: #f2efed;
 }
 
 .cohort_compare th,
@@ -176,20 +200,21 @@ from datetime import timedelta
 }
 
 .cohort_key_line {
-    border-top: 2px solid #257de0;
+    border-top: 2px solid var(--cohort-series, #257de0);
 }
 
 .cohort_key_band {
     height: 10px;
-    background: rgba(37, 125, 224, 0.15);
+    background: var(--cohort-series, #257de0);
+    opacity: 0.15;
 }
 
-.cohort_svg_grid { stroke: #e7e7e7; }
-.cohort_svg_axis { stroke: #c2c2c2; }
-.cohort_svg_line { fill: none; stroke: #257de0; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
-.cohort_svg_dot { fill: #257de0; stroke: #fff; stroke-width: 2; }
-.cohort_svg_band { fill: #257de0; fill-opacity: 0.15; }
-.cohort_svg_window { fill: #257de0; fill-opacity: 0.08; }
+.cohort_svg_grid { stroke: #eee; }
+.cohort_svg_axis { stroke: #d3d3d3; }
+.cohort_svg_line { fill: none; stroke: var(--cohort-series, #257de0); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.cohort_svg_dot { fill: var(--cohort-series, #257de0); stroke: #fff; stroke-width: 2; }
+.cohort_svg_band { fill: var(--cohort-series, #257de0); fill-opacity: 0.15; }
+.cohort_svg_window { fill: var(--cohort-series, #257de0); fill-opacity: 0.08; }
 .cohort_svg_window_prev { fill: #000; fill-opacity: 0.04; }
 
 .cohort_table td.in_progress {
@@ -219,9 +244,9 @@ from datetime import timedelta
     pointer-events: none;
     padding: 6px 8px;
     background: #fff;
-    border: 1px solid rgba(11, 11, 11, 0.12);
+    border: 1px solid #eee;
     border-radius: 6px;
-    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.1);
     font-size: 12px;
     white-space: nowrap;
 }

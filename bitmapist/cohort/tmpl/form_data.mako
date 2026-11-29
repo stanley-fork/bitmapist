@@ -17,152 +17,328 @@
 %endif
 
 <style>
-.cohort_form dd {
-    display: inline-block;
-    margin-right: 5px;
+/* Todoist's look (product-libraries-tokens). Hosts can recolour the submit
+   button by setting --cohort-primary and --cohort-primary-hover on :root. */
+form.cohort_form {
+    box-sizing: border-box;
+    padding: 16px 20px;
+    font: 14px/20px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    color: #202020;
 }
 
-.cohort_form select {
-    max-width: 150px;
+/* Admin pages often set a font on every div; keep the form's own. */
+.cohort_form :where(div, span, label, dd, input, select) {
+    font-family: inherit;
+    font-size: inherit;
+    color: inherit;
+}
+
+.cohort_form dl {
+    margin: 0 0 16px;
+}
+
+.cohort_form dl:last-child {
+    margin-bottom: 0;
+}
+
+.cohort_form dd {
+    margin: 0;
 }
 
 .cohort_form .cohort_query dd {
     display: flex;
     align-items: center;
-    gap: 8px;
-    margin-top: 0;
+    gap: 12px;
     margin-bottom: 8px;
 }
 
 .cohort_form .cohort_lead {
     flex: none;
-    width: 150px;
+    width: 160px;
+}
+
+.cohort_form .cohort_settings {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 12px 20px;
+}
+
+.cohort_form .cohort_settings label {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    font-size: 12px;
+    line-height: 16px;
+    color: #666;
+}
+
+.cohort_form select:not(.cohort-event-select),
+.cohort_form input[type='date'] {
+    box-sizing: border-box;
+    height: 32px;
+    padding: 0 10px;
+    border: 1px solid #d3d3d3;
+    border-radius: 6px;
+    background-color: #fff;
+    color: #202020;
+    font-size: 14px;
+}
+
+.cohort_form select:not(.cohort-event-select) {
+    appearance: none;
+    padding-right: 30px;
+    background: #fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12'%3E%3Cpath d='M3 4.5l3 3 3-3' fill='none' stroke='%23666' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 10px center;
+}
+
+.cohort_form select:focus-visible,
+.cohort_form input:focus-visible {
+    outline: 2px solid #666;
+    outline-offset: 2px;
 }
 
 /* Without JS the event pickers are native multi-selects. */
 .cohort_form select.cohort-event-select {
-    max-width: none;
     width: 480px;
     height: 7em;
+    border: 1px solid #d3d3d3;
+    border-radius: 6px;
 }
 
-/* With JS, Tom Select turns each into a searchable chip input. Let the
-   dropdown grow past the control so labels and event names fit side by side. */
+/* With JS, Tom Select turns each into a searchable chip input. Its default
+   theme draws glossy blue chips; these rules replace that look. */
 .cohort_form .ts-wrapper {
     flex: 0 1 640px;
     min-width: 280px;
 }
 
+.cohort_form .ts-wrapper .ts-control,
+.cohort_form .ts-wrapper.multi.has-items .ts-control {
+    align-items: center;
+    min-height: 36px;
+    padding: 3px 8px;
+    border: 1px solid #d3d3d3;
+    border-radius: 6px;
+    background: #fff;
+    box-shadow: none;
+}
+
+/* Includes .has-items, whose rule above would otherwise keep the grey border. */
+/* The typed search text, which the vendored theme sets to 13px #303030. */
+.cohort_form .ts-wrapper .ts-control > input {
+    font: inherit;
+    color: inherit;
+}
+
+.cohort_form .ts-wrapper.focus .ts-control,
+.cohort_form .ts-wrapper.multi.has-items.focus .ts-control {
+    border-color: #808080;
+}
+
+.cohort_form .ts-wrapper.multi .ts-control > .item {
+    margin: 2px 0;
+    padding: 2px 2px 2px 8px;
+    border: 0;
+    border-radius: 6px;
+    background: rgba(0, 0, 0, 0.05);
+    box-shadow: none;
+    text-shadow: none;
+    color: #202020;
+    line-height: 20px;
+}
+
+.cohort_form .ts-wrapper.multi .ts-control > .item.active {
+    border: 0;
+    background: rgba(0, 0, 0, 0.1);
+    box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.25);
+    color: #202020;
+}
+
+.cohort_form .ts-wrapper.plugin-remove_button:not(.rtl) .item .remove,
+.cohort_form .ts-wrapper.plugin-remove_button:not(.rtl) .item.active .remove,
+.cohort_form .ts-wrapper.plugin-remove_button.rtl .item .remove,
+.cohort_form .ts-wrapper.plugin-remove_button.rtl .item.active .remove {
+    min-width: 20px;
+    margin: 0;
+    margin-inline-start: 2px;
+    padding: 0 4px;
+    border: 0;
+    border-radius: 4px;
+    color: #666;
+    text-align: center;
+    text-decoration: none;
+}
+
+.cohort_form .ts-wrapper.plugin-remove_button .item .remove:hover {
+    background: rgba(0, 0, 0, 0.07);
+    color: #1a1a1a;
+    text-decoration: none;
+}
+
 /* Every chip on a side must match: say so between them. */
 .cohort_form .ts-wrapper.multi .ts-control > .item + .item {
     position: relative;
-    margin-left: 38px;
+    margin-left: 34px;
 }
 
 .cohort_form .ts-wrapper.multi .ts-control > .item + .item::before {
-    content: "AND";
+    content: "and";
     position: absolute;
-    left: -36px;
-    width: 32px;
+    top: 50%;
+    left: -30px;
+    width: 26px;
+    transform: translateY(-50%);
+    font-size: 12px;
+    color: #666;
     text-align: center;
-    font-size: 10px;
-    font-weight: 600;
-    color: #808080;
+    pointer-events: none;
 }
 
 .cohort_form .ts-dropdown {
-    width: max(100%, 440px);
+    margin-top: 4px;
+    padding: 4px;
+    border: 1px solid #eee;
+    border-radius: 12px;
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.1);
+    color: #202020;
+}
+
+.cohort_form .ts-dropdown .ts-dropdown-content {
+    max-height: 360px;
+}
+
+.cohort_form .ts-dropdown .option {
+    padding: 6px 10px;
+    border-radius: 6px;
+}
+
+.cohort_form .ts-dropdown .active {
+    background: #f2efed;
+    color: #202020;
+}
+
+.cohort_form .ts-dropdown .highlight {
+    background: none;
+    font-weight: 600;
+}
+
+.cohort_form .ts-dropdown .optgroup:before {
+    margin: 4px -4px;
+    border-top-color: #eee;
 }
 
 .cohort_form .ts-dropdown .optgroup-header {
+    padding: 8px 10px 4px;
+    background: transparent;
+    font-size: 12px;
     font-weight: 600;
     color: #202020;
 }
 
+/* An untitled group needs no header; the line above it separates it. */
 .cohort_form .ts-dropdown .optgroup-header.cohort_divider {
-    padding: 0;
-    margin: 4px 0;
-    border-top: 1px solid #e6e6e6;
+    display: none;
 }
 
 .cohort_form .cohort_option {
     display: flex;
+    align-items: baseline;
     justify-content: space-between;
     gap: 16px;
 }
 
 .cohort_form .cohort_option code {
-    color: #808080;
-    font-size: 11px;
-    white-space: nowrap;
+    color: #666;
+    font: 12px/16px ui-monospace, SFMono-Regular, Menlo, monospace;
+    text-align: right;
+    overflow-wrap: anywhere;
+}
+
+/* (0,2,2): wins over hosts' `.cohort_form input[type='submit']`. */
+form.cohort_form input[type='submit'] {
+    height: 32px;
+    padding: 0 16px;
+    border: 0;
+    border-radius: 6px;
+    background: var(--cohort-primary, #d33322);
+    color: #fff;
+    font: 600 14px/20px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    cursor: pointer;
+}
+
+form.cohort_form input[type='submit']:hover {
+    background: var(--cohort-primary-hover, #c3392c);
 }
 </style>
 
 <form action="${ action_url | h }" method="GET" class="cohort_form">
     <dl class="cohort_query">
         <dd>
-            <span class="cohort_lead">Show me people who</span>
-            ${ render_options('select1', selections1, selected1) }
+            <label class="cohort_lead" for="${ form_id }-select1">Show me people who</label>
+            ${ render_options('select1', selections1, selected1, form_id) }
         </dd>
         <dd>
-            <span class="cohort_lead">and then came back to</span>
-            ${ render_options('select2', selections2, selected2) }
+            <label class="cohort_lead" for="${ form_id }-select2">and then came back to</label>
+            ${ render_options('select2', selections2, selected2, form_id) }
         </dd>
     </dl>
 
-    <dl>
+    <dl class="cohort_settings">
         <dd>
-            Group By:
-            <select name="time_group">
-                <option value="days" ${ 'selected="selected"' if time_group == 'days' else '' }>Days</option>
-                <option value="weeks" ${ 'selected="selected"' if time_group == 'weeks' else '' }>Weeks</option>
-                <option value="months" ${ 'selected="selected"' if time_group == 'months' else '' }>Months</option>
-                <option value="years" ${ 'selected="selected"' if time_group == 'years' else '' }>Years</option>
-            </select>
+            <label>Group by
+                <select name="time_group">
+                    <option value="days" ${ 'selected="selected"' if time_group == 'days' else '' }>Days</option>
+                    <option value="weeks" ${ 'selected="selected"' if time_group == 'weeks' else '' }>Weeks</option>
+                    <option value="months" ${ 'selected="selected"' if time_group == 'months' else '' }>Months</option>
+                    <option value="years" ${ 'selected="selected"' if time_group == 'years' else '' }>Years</option>
+                </select>
+            </label>
         </dd>
 
         <dd>
-            As percent:
-            <select name="as_percent">
-                <option value="1" ${ 'selected="selected"' if as_percent else '' }>Yes</option>
-                <option value="0" ${ 'selected="selected"' if not as_percent else '' }>No</option>
-            </select>
+            <label>Show as
+                <select name="as_percent">
+                    <option value="1" ${ 'selected="selected"' if as_percent else '' }>Percent</option>
+                    <option value="0" ${ 'selected="selected"' if not as_percent else '' }>Count</option>
+                </select>
+            </label>
         </dd>
 
         <dd>
-            Cohorts to show:
-            <select name="num_results">
-                <option value="7" ${ 'selected="selected"' if num_results == 7 else '' }>7</option>
-                <option value="28" ${ 'selected="selected"' if num_results == 28 else '' }>28</option>
-                <option value="31" ${ 'selected="selected"' if num_results == 31 else '' }>31</option>
-                <option value="" disabled="disabled">----</option>
-                <option value="12" ${ 'selected="selected"' if num_results == 12 else '' }>12</option>
-                <option value="24" ${ 'selected="selected"' if num_results == 24 else '' }>24</option>
-                <option value="" disabled="disabled">----</option>
-                <option value="4" ${ 'selected="selected"' if num_results == 4 else '' }>4</option>
-                <option value="52" ${ 'selected="selected"' if num_results == 52 else '' }>52</option>
-                <option value="104" ${ 'selected="selected"' if num_results == 104 else '' }>104</option>
-            </select>
+            <label>Cohorts to show
+                <select name="num_results">
+                    <option value="7" ${ 'selected="selected"' if num_results == 7 else '' }>7</option>
+                    <option value="28" ${ 'selected="selected"' if num_results == 28 else '' }>28</option>
+                    <option value="31" ${ 'selected="selected"' if num_results == 31 else '' }>31</option>
+                    <option value="" disabled="disabled">----</option>
+                    <option value="12" ${ 'selected="selected"' if num_results == 12 else '' }>12</option>
+                    <option value="24" ${ 'selected="selected"' if num_results == 24 else '' }>24</option>
+                    <option value="" disabled="disabled">----</option>
+                    <option value="4" ${ 'selected="selected"' if num_results == 4 else '' }>4</option>
+                    <option value="52" ${ 'selected="selected"' if num_results == 52 else '' }>52</option>
+                    <option value="104" ${ 'selected="selected"' if num_results == 104 else '' }>104</option>
+                </select>
+            </label>
         </dd>
 
         <dd>
-            Follow-up periods:
-            <select name="num_of_rows">
-                <option value="3" ${ 'selected="selected"' if num_of_rows == 3 else '' }>3</option>
-                <option value="6" ${ 'selected="selected"' if num_of_rows == 6 else '' }>6</option>
-                <option value="12" ${ 'selected="selected"' if num_of_rows == 12 else '' }>12</option>
-                <option value="24" ${ 'selected="selected"' if num_of_rows == 24 else '' }>24</option>
-                <option value="48" ${ 'selected="selected"' if num_of_rows == 48 else '' }>48</option>
-            </select>
+            <label>Follow-up periods
+                <select name="num_of_rows">
+                    <option value="3" ${ 'selected="selected"' if num_of_rows == 3 else '' }>3</option>
+                    <option value="6" ${ 'selected="selected"' if num_of_rows == 6 else '' }>6</option>
+                    <option value="12" ${ 'selected="selected"' if num_of_rows == 12 else '' }>12</option>
+                    <option value="24" ${ 'selected="selected"' if num_of_rows == 24 else '' }>24</option>
+                    <option value="48" ${ 'selected="selected"' if num_of_rows == 48 else '' }>48</option>
+                </select>
+            </label>
         </dd>
 
         <dd>
-            Start date:
-            <input name="start_date" type="date" value="${ start_date if start_date else "" | h }" />
+            <label>Start date
+                <input name="start_date" type="date" value="${ start_date if start_date else "" | h }" />
+            </label>
         </dd>
-    </dl>
 
-    <dl>
         <dd>
             <input type="submit" value="Show me results" />
         </dd>
@@ -226,8 +402,8 @@
 })();
 </script>
 
-<%def name="render_options(select_name, groups, selected)">
-    <select name="${ select_name }" class="cohort-event-select" multiple="multiple" required="required" data-placeholder="Add an event&hellip;">
+<%def name="render_options(select_name, groups, selected, form_id)">
+    <select name="${ select_name }" id="${ form_id }-${ select_name }" class="cohort-event-select" multiple="multiple" required="required" data-placeholder="Add an event&hellip;">
         %for title, options in groups:
             %if title is None:
                 ${ render_option_tags(options, selected, '') }

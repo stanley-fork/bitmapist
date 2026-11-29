@@ -68,6 +68,7 @@ from collections.abc import Iterable, Sequence
 from datetime import date, datetime, timedelta, timezone
 from os import path
 from typing import Any, Callable, Literal, Optional, Union
+from uuid import uuid4
 
 from dateutil.relativedelta import relativedelta
 from mako.lookup import TemplateLookup
@@ -160,6 +161,8 @@ def render_html_form(
             selections2=_option_groups(_with_extra(selections2, selections2b)),
             selected1=set(_event_names(select1, select1b)),
             selected2=set(_event_names(select2, select2b)),
+            # Unique per render, so <label for> works with several forms on a page.
+            form_id=f"cohort-{uuid4().hex[:8]}",
             time_group=time_group,
             action_url=action_url,
             as_percent=as_percent,
