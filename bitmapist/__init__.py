@@ -90,14 +90,17 @@ from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 import redis
-from redis.client import Pipeline, Redis
+from redis.client import Redis
 
 if TYPE_CHECKING:
     from typing import TypeAlias
 
+    from redis.client import Pipeline
+
 # What the `system` arguments accept: the name of a system registered with
-# `setup_redis`, or a redis-py client or pipeline to use as is.
-System: TypeAlias = str | Redis | Pipeline
+# `setup_redis`, or a redis-py client to use as is. A pipeline is a client
+# too (`Pipeline` subclasses `Redis`).
+System: TypeAlias = str | Redis
 
 local_thread = threading.local()
 
