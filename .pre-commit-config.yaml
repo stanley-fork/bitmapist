@@ -24,4 +24,5 @@ repos:
       - id: mypy
         additional_dependencies:
           - types-python-dateutil
-          - types-redis
+          # redis-py ships its own types; keep the range in sync with pyproject.toml.
+          - redis>=2.10,<6.0
