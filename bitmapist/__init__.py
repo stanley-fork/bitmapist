@@ -90,9 +90,14 @@ from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 import redis
+from redis.client import Pipeline, Redis
 
 if TYPE_CHECKING:
-    from redis.client import Pipeline, Redis
+    from typing import TypeAlias
+
+# What the `system` arguments accept: the name of a system registered with
+# `setup_redis`, or a redis-py client or pipeline to use as is.
+System: TypeAlias = str | Redis | Pipeline
 
 local_thread = threading.local()
 
@@ -128,7 +133,7 @@ def setup_redis(name: str, host: str, port: int, **kw: Any) -> None:
     SYSTEMS[name] = redis_client(host=host, port=port, **kw)
 
 
-def get_redis(system: str = "default") -> Redis | Pipeline:
+def get_redis(system: System = "default") -> Redis | Pipeline:
     """
     Get a redis-py client instance with entry `system`.
 
@@ -146,7 +151,7 @@ def get_redis(system: str = "default") -> Redis | Pipeline:
 def mark_event(
     event_name: str,
     uuid: int,
-    system: str = "default",
+    system: System = "default",
     now: datetime | None = None,
     track_hourly: bool | None = None,
     track_unique: bool | None = None,
@@ -187,7 +192,7 @@ def mark_event(
 def unmark_event(
     event_name: str,
     uuid: int,
-    system: str = "default",
+    system: System = "default",
     now: datetime | None = None,
     track_hourly: bool | None = None,
     track_unique: bool | None = None,
@@ -242,7 +247,7 @@ def _mark(
         client.execute()  # type: ignore[attr-defined] # type dependent on conditional
 
 
-def mark_unique(event_name: str, uuid: int, system: str = "default") -> None:
+def mark_unique(event_name: str, uuid: int, system: System = "default") -> None:
     """
     Mark unique event
 
@@ -262,7 +267,7 @@ def mark_unique(event_name: str, uuid: int, system: str = "default") -> None:
     _mark_unique(event_name, uuid, system, value=1)
 
 
-def unmark_unique(event_name: str, uuid: int, system: str = "default") -> None:
+def unmark_unique(event_name: str, uuid: int, system: System = "default") -> None:
     """
     Unmark unique event
 
@@ -287,7 +292,7 @@ def _mark_unique(event_name, uuid: int, system="default", value: int = 1):
 
 
 def get_event_names(
-    system: str = "default", prefix: str = "", batch: int = 10000
+    system: System = "default", prefix: str = "", batch: int = 10000
 ) -> list[str]:
     """
     Return the list of all event names, with no particular order. Optional
@@ -305,7 +310,7 @@ def get_event_names(
     return list(ret)
 
 
-def delete_all_events(system: str = "default") -> None:
+def delete_all_events(system: System = "default") -> None:
     """Delete all events from the database."""
     cli = get_redis(system)
     keys = cli.keys("trackist_*")
@@ -313,7 +318,7 @@ def delete_all_events(system: str = "default") -> None:
         cli.delete(*keys)
 
 
-def delete_temporary_bitop_keys(system: str = "default") -> None:
+def delete_temporary_bitop_keys(system: System = "default") -> None:
     """Delete all temporary keys that are used when using bit operations."""
     cli = get_redis(system)
     keys = cli.keys("trackist_bitop_*")
@@ -465,7 +470,7 @@ class GenericPeriodEvents(
     redis_key attribute in __init__.
     """
 
-    def __init__(self, event_name: str, *, system: str = "default"):
+    def __init__(self, event_name: str, *, system: System = "default"):
         self.event_name = event_name
         self.system = system
         # redis_key will be set by subclasses
@@ -575,7 +580,7 @@ class WeekEvents(GenericPeriodEvents):
         cls,
         event_name: str,
         dt: date | datetime | None = None,
-        system: str = "default",
+        system: System = "default",
     ):
         dt = dt or datetime.now(tz=UTC)
         dt_year, dt_week, _ = dt.isocalendar()
@@ -659,7 +664,7 @@ class HourEvents(GenericPeriodEvents):
         month: int | None = None,
         day: int | None = None,
         hour: int | None = None,
-        system: str = "default",
+        system: System = "default",
     ):
         super().__init__(event_name, system=system)
         now = datetime.now(tz=UTC)
