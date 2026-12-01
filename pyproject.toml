@@ -45,6 +45,9 @@ dev = [
     "tox",
     "mypy",
     "types-python-dateutil",
+    # redis-py < 8 types sync results as `Awaitable[Any] | Any`; these stubs
+    # are precise and take precedence. Drop them once the redis pin allows >= 8.
+    "types-redis",
     "ruff>=0.12.0",
     "reuse[charset-normalizer]==6.2.0 ; python_full_version >= '3.10'",
 ]
