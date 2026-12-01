@@ -87,12 +87,13 @@ import calendar
 import threading
 from collections import defaultdict
 from datetime import UTC, date, datetime, timedelta
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Protocol, Self, TypeVar, cast, overload
 
 import redis
 from redis.client import Redis
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
     from typing import TypeAlias
 
     from redis.client import Pipeline
@@ -101,6 +102,15 @@ if TYPE_CHECKING:
 # `setup_redis`, or a redis-py client to use as is. A pipeline is a client
 # too (`Pipeline` subclasses `Redis`).
 System: TypeAlias = str | Redis
+
+_T = TypeVar("_T")
+
+
+class HasRedisKey(Protocol):
+    """What a bit operation can combine: any object naming a Redis key."""
+
+    redis_key: str
+
 
 local_thread = threading.local()
 
@@ -207,15 +217,15 @@ def unmark_event(
 
 
 def _mark(
-    event_name,
+    event_name: str,
     uuid: int,
-    system="default",
+    system: System = "default",
     now: datetime | None = None,
-    track_hourly=None,
-    track_unique=None,
+    track_hourly: bool | None = None,
+    track_unique: bool | None = None,
     use_pipeline: bool = True,
     value: int = 1,
-):
+) -> None:
     if track_hourly is None:
         track_hourly = TRACK_HOURLY
     if track_unique is None:
@@ -290,7 +300,9 @@ def unmark_unique(event_name: str, uuid: int, system: System = "default") -> Non
     _mark_unique(event_name, uuid, system, value=0)
 
 
-def _mark_unique(event_name, uuid: int, system="default", value: int = 1):
+def _mark_unique(
+    event_name: str, uuid: int, system: System = "default", value: int = 1
+) -> None:
     get_redis(system).setbit(UniqueEvents(event_name).redis_key, uuid, value)
 
 
@@ -348,7 +360,10 @@ class MixinIter:
     (unpacks the key)
     """
 
-    def get_uuids(self):
+    system: System
+    redis_key: str
+
+    def get_uuids(self) -> Iterator[int]:
         cli = get_redis(self.system)
         val = cli.get(self.redis_key)
         if val is None:
@@ -368,21 +383,24 @@ class MixinIter:
             for bit in set_bits:
                 yield char_num * 8 + bit
 
-    def __iter__(self):
+    def __iter__(self) -> Iterator[int]:
         yield from self.get_uuids()
 
 
 class MixinBitOperations:
-    def __invert__(self):
+    system: System
+    redis_key: str
+
+    def __invert__(self) -> BitOpNot:
         return BitOpNot(self)
 
-    def __or__(self, other):
+    def __or__(self, other: HasRedisKey) -> BitOpOr:
         return BitOpOr(self, other)
 
-    def __and__(self, other):
+    def __and__(self, other: HasRedisKey) -> BitOpAnd:
         return BitOpAnd(self, other)
 
-    def __xor__(self, other):
+    def __xor__(self, other: HasRedisKey) -> BitOpXor:
         return BitOpXor(self, other)
 
 
@@ -396,23 +414,26 @@ class MixinEventsMisc:
     (useful for deleting temporary calculations).
     """
 
-    def has_events_marked(self):
+    system: System
+    redis_key: str
+
+    def has_events_marked(self) -> bool:
         cli = get_redis(self.system)
         # Note: bitcount() returns 0 if the key doesn't exist
         # https://redis.io/docs/latest/commands/bitcount/
         return cli.bitcount(self.redis_key) > 0
 
-    def delete(self):
+    def delete(self) -> None:
         cli = get_redis(self.system)
         cli.delete(self.redis_key)
 
-    def __eq__(self, other):
+    def __eq__(self, other: object) -> bool:
         other_key = getattr(other, "redis_key", None)
         if other_key is None:
             return NotImplemented
         return self.redis_key == other_key
 
-    def __hash__(self):
+    def __hash__(self) -> int:
         return hash(self.redis_key)
 
 
@@ -422,7 +443,10 @@ class MixinCounts:
     count all the events. Supports also __len__
     """
 
-    def get_count(self):
+    system: System
+    redis_key: str
+
+    def get_count(self) -> int:
         cli = get_redis(self.system)
         count = cli.bitcount(self.redis_key)
         return count
@@ -440,7 +464,10 @@ class MixinContains:
        user_active_today = 123 in DayEvents("active", 2012, 10, 23)
     """
 
-    def __contains__(self, uuid):
+    system: System
+    redis_key: str
+
+    def __contains__(self, uuid: int) -> bool:
         cli = get_redis(self.system)
         return bool(cli.getbit(self.redis_key, uuid))
 
@@ -449,18 +476,23 @@ class UniqueEvents(
     MixinIter, MixinCounts, MixinContains, MixinEventsMisc, MixinBitOperations
 ):
     @classmethod
-    def from_date(cls, event_name, dt=None, system="default"):
+    def from_date(
+        cls,
+        event_name: str,
+        dt: date | datetime | None = None,
+        system: System = "default",
+    ) -> Self:
         return cls(event_name, system=system)
 
-    def __init__(self, event_name, system="default"):
+    def __init__(self, event_name: str, system: System = "default") -> None:
         self.event_name = event_name
         self.system = system
         self.redis_key = _prefix_key(event_name, "u")
 
-    def next(self):
+    def next(self) -> Self:
         return self
 
-    def prev(self):
+    def prev(self) -> Self:
         return self
 
 
@@ -473,13 +505,13 @@ class GenericPeriodEvents(
     redis_key attribute in __init__.
     """
 
-    def __init__(self, event_name: str, *, system: System = "default"):
+    def __init__(self, event_name: str, *, system: System = "default") -> None:
         self.event_name = event_name
         self.system = system
         # redis_key will be set by subclasses
 
     @abc.abstractmethod
-    def delta(self, value: int):
+    def delta(self, value: int) -> Self:
         """Return a new instance with the period offset by value."""
         ...
 
@@ -493,11 +525,11 @@ class GenericPeriodEvents(
         """Return the end datetime of this period."""
         ...
 
-    def next(self):
+    def next(self) -> Self:
         """Next object in a datetime line"""
         return self.delta(value=1)
 
-    def prev(self):
+    def prev(self) -> Self:
         """Prev object in a datetime line"""
         return self.delta(value=-1)
 
@@ -512,11 +544,18 @@ class YearEvents(GenericPeriodEvents):
     """
 
     @classmethod
-    def from_date(cls, event_name, dt: date | datetime | None = None, system="default"):
+    def from_date(
+        cls,
+        event_name: str,
+        dt: date | datetime | None = None,
+        system: System = "default",
+    ) -> Self:
         dt = dt or datetime.now(tz=UTC)
         return cls(event_name, dt.year, system=system)
 
-    def __init__(self, event_name, year=None, system="default"):
+    def __init__(
+        self, event_name: str, year: int | None = None, system: System = "default"
+    ) -> None:
         now = datetime.now(tz=UTC)
         self.event_name = event_name
         self.year = not_none(year, now.year)
@@ -526,13 +565,13 @@ class YearEvents(GenericPeriodEvents):
         or_op = BitOpOr(system, *months)
         self.redis_key = or_op.redis_key
 
-    def delta(self, value):
+    def delta(self, value: int) -> Self:
         return self.__class__(self.event_name, self.year + value, self.system)
 
-    def period_start(self):
+    def period_start(self) -> datetime:
         return datetime(self.year, 1, 1, tzinfo=UTC)
 
-    def period_end(self):
+    def period_end(self) -> datetime:
         return datetime(self.year, 12, 31, 23, 59, 59, 999999, tzinfo=UTC)
 
 
@@ -546,25 +585,36 @@ class MonthEvents(GenericPeriodEvents):
     """
 
     @classmethod
-    def from_date(cls, event_name, dt: date | datetime | None = None, system="default"):
+    def from_date(
+        cls,
+        event_name: str,
+        dt: date | datetime | None = None,
+        system: System = "default",
+    ) -> Self:
         dt = dt or datetime.now(tz=UTC)
         return cls(event_name, dt.year, dt.month, system=system)
 
-    def __init__(self, event_name, year=None, month=None, system="default"):
+    def __init__(
+        self,
+        event_name: str,
+        year: int | None = None,
+        month: int | None = None,
+        system: System = "default",
+    ) -> None:
         super().__init__(event_name, system=system)
         now = datetime.now(tz=UTC)
         self.year = not_none(year, now.year)
         self.month = not_none(month, now.month)
         self.redis_key = _prefix_key(event_name, f"{self.year}-{self.month}")
 
-    def delta(self, value):
+    def delta(self, value: int) -> Self:
         year, month = add_month(self.year, self.month, value)
         return self.__class__(self.event_name, year, month, self.system)
 
-    def period_start(self):
+    def period_start(self) -> datetime:
         return datetime(self.year, self.month, 1, tzinfo=UTC)
 
-    def period_end(self):
+    def period_end(self) -> datetime:
         _, day = calendar.monthrange(self.year, self.month)
         return datetime(self.year, self.month, day, 23, 59, 59, 999999, tzinfo=UTC)
 
@@ -584,12 +634,18 @@ class WeekEvents(GenericPeriodEvents):
         event_name: str,
         dt: date | datetime | None = None,
         system: System = "default",
-    ):
+    ) -> Self:
         dt = dt or datetime.now(tz=UTC)
         dt_year, dt_week, _ = dt.isocalendar()
         return cls(event_name, dt_year, dt_week, system=system)
 
-    def __init__(self, event_name: str, year=None, week=None, system="default"):
+    def __init__(
+        self,
+        event_name: str,
+        year: int | None = None,
+        week: int | None = None,
+        system: System = "default",
+    ) -> None:
         super().__init__(event_name, system=system)
         now = datetime.now(tz=UTC)
         now_year, now_week, _ = now.isocalendar()
@@ -597,16 +653,16 @@ class WeekEvents(GenericPeriodEvents):
         self.week = not_none(week, now_week)
         self.redis_key = _prefix_key(event_name, f"W{self.year}-{self.week}")
 
-    def delta(self, value):
+    def delta(self, value: int) -> Self:
         dt = iso_to_gregorian(self.year, self.week + value, 1)
         year, week, _ = dt.isocalendar()
         return self.__class__(self.event_name, year, week, self.system)
 
-    def period_start(self):
+    def period_start(self) -> datetime:
         s = iso_to_gregorian(self.year, self.week, 1)  # mon
         return datetime(s.year, s.month, s.day, tzinfo=UTC)
 
-    def period_end(self):
+    def period_end(self) -> datetime:
         e = iso_to_gregorian(self.year, self.week, 7)  # mon
         return datetime(e.year, e.month, e.day, 23, 59, 59, 999999, tzinfo=UTC)
 
@@ -622,12 +678,22 @@ class DayEvents(GenericPeriodEvents):
 
     @classmethod
     def from_date(
-        cls, event_name: str, dt: date | datetime | None = None, system="default"
-    ):
+        cls,
+        event_name: str,
+        dt: date | datetime | None = None,
+        system: System = "default",
+    ) -> Self:
         dt = dt or datetime.now(tz=UTC)
         return cls(event_name, dt.year, dt.month, dt.day, system=system)
 
-    def __init__(self, event_name, year=None, month=None, day=None, system="default"):
+    def __init__(
+        self,
+        event_name: str,
+        year: int | None = None,
+        month: int | None = None,
+        day: int | None = None,
+        system: System = "default",
+    ) -> None:
         super().__init__(event_name, system=system)
         now = datetime.now(tz=UTC)
         self.year = not_none(year, now.year)
@@ -635,7 +701,7 @@ class DayEvents(GenericPeriodEvents):
         self.day = not_none(day, now.day)
         self.redis_key = _prefix_key(event_name, f"{self.year}-{self.month}-{self.day}")
 
-    def delta(self, value):
+    def delta(self, value: int) -> Self:
         dt = date(self.year, self.month, self.day) + timedelta(days=value)
         return self.__class__(self.event_name, dt.year, dt.month, dt.day, self.system)
 
@@ -656,7 +722,9 @@ class HourEvents(GenericPeriodEvents):
     """
 
     @classmethod
-    def from_date(cls, event_name: str, dt: datetime | None = None, system="default"):
+    def from_date(
+        cls, event_name: str, dt: datetime | None = None, system: System = "default"
+    ) -> Self:
         dt = dt or datetime.now(tz=UTC)
         return cls(event_name, dt.year, dt.month, dt.day, dt.hour, system=system)
 
@@ -668,7 +736,7 @@ class HourEvents(GenericPeriodEvents):
         day: int | None = None,
         hour: int | None = None,
         system: System = "default",
-    ):
+    ) -> None:
         super().__init__(event_name, system=system)
         now = datetime.now(tz=UTC)
         self.year = not_none(year, now.year)
@@ -679,7 +747,7 @@ class HourEvents(GenericPeriodEvents):
             event_name, f"{self.year}-{self.month}-{self.day}-{self.hour}"
         )
 
-    def delta(self, value):
+    def delta(self, value: int) -> Self:
         dt = datetime(
             self.year, self.month, self.day, self.hour, tzinfo=UTC
         ) + timedelta(hours=value)
@@ -735,13 +803,21 @@ class BitOperation(
 
     """
 
-    def __init__(self, op_name: str, system_or_event, *events):
+    def __init__(
+        self,
+        op_name: str,
+        system_or_event: System | HasRedisKey,
+        *events: HasRedisKey,
+    ) -> None:
         # Smartly resolve system_or_event, makes it possible to build a cleaner API
+        system: System
         if hasattr(system_or_event, "redis_key"):
-            events = (system_or_event, *events)
-            system = self.system = "default"
+            # hasattr() does not narrow the union for mypy, hence the casts.
+            events = (cast("HasRedisKey", system_or_event), *events)
+            system = "default"
         else:
-            system = self.system = system_or_event
+            system = cast("System", system_or_event)
+        self.system = system
 
         event_redis_keys = [ev.redis_key for ev in events]
 
@@ -755,22 +831,30 @@ class BitOperation(
 
 
 class BitOpAnd(BitOperation):
-    def __init__(self, system_or_event, *events):
+    def __init__(
+        self, system_or_event: System | HasRedisKey, *events: HasRedisKey
+    ) -> None:
         BitOperation.__init__(self, "AND", system_or_event, *events)
 
 
 class BitOpOr(BitOperation):
-    def __init__(self, system_or_event, *events):
+    def __init__(
+        self, system_or_event: System | HasRedisKey, *events: HasRedisKey
+    ) -> None:
         BitOperation.__init__(self, "OR", system_or_event, *events)
 
 
 class BitOpXor(BitOperation):
-    def __init__(self, system_or_event, *events):
+    def __init__(
+        self, system_or_event: System | HasRedisKey, *events: HasRedisKey
+    ) -> None:
         BitOperation.__init__(self, "XOR", system_or_event, *events)
 
 
 class BitOpNot(BitOperation):
-    def __init__(self, system_or_event, *events):
+    def __init__(
+        self, system_or_event: System | HasRedisKey, *events: HasRedisKey
+    ) -> None:
         BitOperation.__init__(self, "NOT", system_or_event, *events)
 
 
@@ -796,7 +880,15 @@ def add_month(year: int, month: int, delta: int) -> tuple[int, int]:
     return year, month
 
 
-def not_none(*keys):
+@overload
+def not_none(key: _T | None, default: _T, /) -> _T: ...
+
+
+@overload
+def not_none(*keys: _T | None) -> _T | None: ...
+
+
+def not_none(*keys: _T | None) -> _T | None:
     """Helper function returning first value which is not None"""
     for key in keys:
         if key is not None:
@@ -817,9 +909,9 @@ def iso_to_gregorian(iso_year: int, iso_week: int, iso_day: int) -> date:
     return year_start + timedelta(days=iso_day - 1, weeks=iso_week - 1)
 
 
-def _bitop_keys():
+def _bitop_keys() -> defaultdict[System, set[str]]:
     """Hold created BitOp keys (per thread)"""
-    v = getattr(local_thread, "bitop_keys", None)
+    v: defaultdict[System, set[str]] | None = getattr(local_thread, "bitop_keys", None)
     if v is None:
         v = defaultdict(set)
         setattr(local_thread, "bitop_keys", v)
