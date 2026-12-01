@@ -109,7 +109,8 @@ _T = TypeVar("_T")
 class HasRedisKey(Protocol):
     """What a bit operation can combine: any object naming a Redis key."""
 
-    redis_key: str
+    @property
+    def redis_key(self) -> str: ...
 
 
 local_thread = threading.local()
