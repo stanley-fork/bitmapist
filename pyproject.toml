@@ -44,6 +44,7 @@ dev = [
     "pre-commit",
     "tox",
     "mypy",
+    "types-python-dateutil",
     "ruff>=0.12.0",
     "reuse[charset-normalizer]==6.2.0 ; python_full_version >= '3.10'",
 ]
