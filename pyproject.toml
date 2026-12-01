@@ -256,6 +256,10 @@ keep-runtime-typing = true
 [tool.ruff.format]
 docstring-code-format = true
 
+[tool.mypy]
+# Every function needs annotations, in the library, tests, examples and scripts.
+disallow_untyped_defs = true
+
 [[tool.mypy.overrides]]
 module = ["mako.*"]
 ignore_missing_imports = true
