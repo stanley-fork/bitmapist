@@ -1,10 +1,11 @@
 import json
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta, tzinfo
+from typing import Any
 
 import pytest
 
 import bitmapist.cohort
-from bitmapist import mark_event
+from bitmapist import WeekEvents, mark_event
 from bitmapist.cohort import (
     _chart_data,
     _compare,
@@ -19,7 +20,7 @@ from bitmapist.cohort import (
 
 
 @pytest.fixture
-def events():
+def events() -> None:
     today = datetime.now(tz=UTC)
     tomorrow = today + timedelta(days=1)
 
@@ -61,21 +62,28 @@ def events():
         ("active", None, "active", "unknown", [2, "", ""]),
     ],
 )
-def test_cohort(select1, select1b, select2, select2b, expected, events):
+def test_cohort(
+    select1: str,
+    select1b: str | None,
+    select2: str,
+    select2b: str | None,
+    expected: list[Any],
+    events: None,
+) -> None:
     r = get_dates_data(
         select1=select1,
         select1b=select1b,
         select2=select2,
         select2b=select2b,
         time_group="days",
-        as_percent=1,
+        as_percent=True,
         num_results=1,
         num_of_rows=1,
     )
     assert r[0][1:] == expected
 
 
-def test_weeks_events_fn_iso_year_boundary():
+def test_weeks_events_fn_iso_year_boundary() -> None:
     """Test that _weeks_events_fn uses ISO year, not calendar year.
 
     At year boundaries, a date's calendar year can differ from its ISO year.
@@ -88,6 +96,7 @@ def test_weeks_events_fn_iso_year_boundary():
     assert iso_week == 1
 
     event = _weeks_events_fn("test_event", dec_30_2024, "default")
+    assert isinstance(event, WeekEvents)
     # Should use ISO year (2025), not calendar year (2024)
     assert event.year == 2025
     assert event.week == 1
@@ -95,6 +104,7 @@ def test_weeks_events_fn_iso_year_boundary():
     # Jan 1, 2025 is also in ISO week 1 of 2025
     jan_1_2025 = date(2025, 1, 1)
     event2 = _weeks_events_fn("test_event", jan_1_2025, "default")
+    assert isinstance(event2, WeekEvents)
     assert event2.year == 2025
     assert event2.week == 1
 
@@ -102,7 +112,7 @@ def test_weeks_events_fn_iso_year_boundary():
     assert event.redis_key == event2.redis_key
 
 
-def test_render_html_form_inlines_vendored_assets():
+def test_render_html_form_inlines_vendored_assets() -> None:
     """The vendored Tom Select library ships in the package and is inlined.
 
     Guards against a silent packaging/integration regression: if the vendored
@@ -116,7 +126,7 @@ def test_render_html_form_inlines_vendored_assets():
     assert "new TomSelect" in html  # initializer present
 
 
-def test_render_html_form_can_suppress_assets():
+def test_render_html_form_can_suppress_assets() -> None:
     """include_assets=False omits the bundled library so it isn't shipped twice.
 
     Lets a caller rendering more than one cohort form on a page (or a host that
@@ -133,13 +143,13 @@ def test_render_html_form_can_suppress_assets():
     assert "new TomSelect" in html  # initializer still present (uses page-level lib)
 
 
-def _select(html, name):
+def _select(html: str, name: str) -> str:
     """The markup of one <select> in a rendered form."""
     start = html.index(f'<select name="{name}"')
     return html[start : html.index("</select>", start)]
 
 
-def test_render_html_form_groups_options():
+def test_render_html_form_groups_options() -> None:
     """Separators become <optgroup>s; a '--- Title' starts a named section.
 
     Options before the first separator stay outside any group, a bare '---'
@@ -171,7 +181,7 @@ def test_render_html_form_groups_options():
     assert 'value="active" data-group=""' in select1
 
 
-def test_render_html_form_divider_right_after_a_title_keeps_the_title():
+def test_render_html_form_divider_right_after_a_title_keeps_the_title() -> None:
     html = render_html_form(
         action_url="/",
         selections1=["--- Billing", "---", ("Upgraded", "billing:upgraded")],
@@ -181,7 +191,7 @@ def test_render_html_form_divider_right_after_a_title_keeps_the_title():
     assert '<optgroup label="">' not in select1
 
 
-def test_render_html_form_extras_stay_out_of_the_last_section():
+def test_render_html_form_extras_stay_out_of_the_last_section() -> None:
     html = render_html_form(
         action_url="/",
         selections1=["--- Billing", ("Upgraded", "billing:upgraded")],
@@ -192,7 +202,7 @@ def test_render_html_form_extras_stay_out_of_the_last_section():
     assert 'value="country:US" data-group="" selected="selected"' in select1
 
 
-def test_render_html_form_escapes_labels_values_and_titles():
+def test_render_html_form_escapes_labels_values_and_titles() -> None:
     """Callers pass raw strings; the form escapes them and still selects by raw key."""
     html = render_html_form(
         action_url="/cohort?a=1&b=<2>",
@@ -208,19 +218,31 @@ def test_render_html_form_escapes_labels_values_and_titles():
     )
 
 
-def test_render_html_form_rejects_unknown_entries():
+def test_render_html_form_rejects_unknown_entries() -> None:
     with pytest.raises(ValueError, match="'---' separators"):
         render_html_form(action_url="/", selections1=[("Active", "active"), "oops"])
 
 
-def _first_row(**selects):
+def _first_row(
+    select1: str | list[str],
+    select2: str | list[str],
+    select1b: str | None = None,
+    select2b: str | None = None,
+) -> list[Any]:
     rows = get_dates_data(
-        time_group="days", as_percent=1, num_results=1, num_of_rows=1, **selects
+        select1,
+        select2,
+        select1b,
+        select2b,
+        time_group="days",
+        as_percent=True,
+        num_results=1,
+        num_of_rows=1,
     )
     return rows[0][1:]
 
 
-def test_cohort_ands_any_number_of_events(events):
+def test_cohort_ands_any_number_of_events(events: None) -> None:
     """Each side ANDs every event it's given, and select1b/select2b still join in."""
     assert _first_row(
         select1=["signup", "task1", "task2"], select2=["active", "task1"]
@@ -235,14 +257,14 @@ def test_cohort_ands_any_number_of_events(events):
     ) == [2, 100, 50]
 
 
-def test_cohort_needs_an_event_on_each_side():
+def test_cohort_needs_an_event_on_each_side() -> None:
     with pytest.raises(ValueError, match="at least one event"):
         get_dates_data(select1=[], select2="active")
     with pytest.raises(ValueError, match="at least one event"):
         get_dates_data(select1="active", select2=[""])
 
 
-def test_render_html_form_labels_each_picker_uniquely():
+def test_render_html_form_labels_each_picker_uniquely() -> None:
     """Each picker has its own <label for>, even with two forms on a page."""
     first, second = (
         render_html_form(action_url="/", selections1=[("Active", "active")])
@@ -258,7 +280,7 @@ def test_render_html_form_labels_each_picker_uniquely():
     assert _select(first, "select1") != _select(second, "select1")
 
 
-def test_cohort_third_event_narrows_each_side():
+def test_cohort_third_event_narrows_each_side() -> None:
     """Every event on a side counts, not just the first two."""
     today = datetime.now(tz=UTC)
     tomorrow = today + timedelta(days=1)
@@ -279,7 +301,7 @@ def test_cohort_third_event_narrows_each_side():
     ]
 
 
-def test_render_html_form_rejects_unknown_entries_in_extra_selections():
+def test_render_html_form_rejects_unknown_entries_in_extra_selections() -> None:
     with pytest.raises(ValueError, match="'---' separators"):
         render_html_form(
             action_url="/",
@@ -288,7 +310,7 @@ def test_render_html_form_rejects_unknown_entries_in_extra_selections():
         )
 
 
-def test_render_html_form_uses_one_multi_select_per_side():
+def test_render_html_form_uses_one_multi_select_per_side() -> None:
     """Both sides are multi-selects; old select1b/select2b values land in them."""
     html = render_html_form(
         action_url="/",
@@ -336,8 +358,8 @@ def test_render_html_form_uses_one_multi_select_per_side():
 NOW = datetime(2026, 11, 25, 9, 30, tzinfo=UTC)  # a Wednesday
 
 
-def _utc(*args):
-    return datetime(*args, tzinfo=UTC)
+def _utc(year: int, month: int, day: int, hour: int = 0, minute: int = 0) -> datetime:
+    return datetime(year, month, day, hour, minute, tzinfo=UTC)
 
 
 @pytest.mark.parametrize(
@@ -354,11 +376,11 @@ def _utc(*args):
         (_utc(2026, 1, 1), "years", 0),
     ],
 )
-def test_complete_periods(start, time_group, expected):
+def test_complete_periods(start: datetime, time_group: str, expected: int) -> None:
     assert _complete_periods(start, time_group, 5, NOW) == expected
 
 
-def test_chart_data_averages_only_completed_values():
+def test_chart_data_averages_only_completed_values() -> None:
     """The chart average skips gaps and periods that are still running.
 
     Today's partial numbers would draw a drop that isn't real; the table's
@@ -380,7 +402,7 @@ def test_chart_data_averages_only_completed_values():
     assert data["average"] == [100.0, 40.0, 20.0]
 
 
-def test_render_html_data_embeds_chart_data_safely():
+def test_render_html_data_embeds_chart_data_safely() -> None:
     dates_data = [[_utc(2026, 11, 2), 3, 100.0, 50.0]]
     html = render_html_data(dates_data, time_group="weeks", num_of_rows=1)
 
@@ -406,11 +428,15 @@ def test_render_html_data_embeds_chart_data_safely():
         (_utc(2026, 10, 1), "months", _utc(2026, 11, 1), 1),
     ],
 )
-def test_complete_periods_at_rollovers(start, time_group, now, expected):
+def test_complete_periods_at_rollovers(
+    start: datetime, time_group: str, now: datetime, expected: int
+) -> None:
     assert _complete_periods(start, time_group, 3, now) == expected
 
 
-def _row(short, size, value, complete=2):
+def _row(
+    short: str, size: int, value: float | None, complete: int = 2
+) -> dict[str, Any]:
     return {
         "short": short,
         "size": size,
@@ -419,7 +445,7 @@ def _row(short, size, value, complete=2):
     }
 
 
-def test_compare_uses_the_newest_finished_cohorts():
+def test_compare_uses_the_newest_finished_cohorts() -> None:
     """Newest `window` cohorts that finished the period vs the `window` before."""
     rows = [
         _row("w1", 1000, 30.0),
@@ -439,7 +465,7 @@ def test_compare_uses_the_newest_finished_cohorts():
     assert _compare(small, 1, window=2, as_percent=True)["noise"] is True
 
 
-def test_compare_explains_when_it_cannot_compare():
+def test_compare_explains_when_it_cannot_compare() -> None:
     rows = [_row("w1", 100, 30.0), _row("w2", 100, 31.0), _row("w3", 100, 32.0)]
     assert _compare(rows, 1, window=2, as_percent=True)["note"] == (
         "Needs 4 finished cohorts, has 3"
@@ -452,19 +478,21 @@ def test_compare_explains_when_it_cannot_compare():
 
 
 @pytest.fixture
-def frozen_now(monkeypatch):
+def frozen_now(monkeypatch: pytest.MonkeyPatch) -> datetime:
     """Pin the clock the charts use, so "today" can't roll over mid-test."""
 
     class Frozen(datetime):
         @classmethod
-        def now(cls, tz=None):
+        def now(cls, tz: tzinfo | None = None) -> datetime:  # type: ignore[override]
             return NOW
 
     monkeypatch.setattr(bitmapist.cohort, "datetime", Frozen)
     return NOW
 
 
-def test_render_html_data_leaves_periods_in_progress_out_of_the_average(frozen_now):
+def test_render_html_data_leaves_periods_in_progress_out_of_the_average(
+    frozen_now: datetime,
+) -> None:
     now = frozen_now
     dates_data = [
         [now - timedelta(days=3), 10, 100.0, 40.0, 40.0],
@@ -478,7 +506,7 @@ def test_render_html_data_leaves_periods_in_progress_out_of_the_average(frozen_n
     assert html.count('class="in_progress"') == 1
 
 
-def test_render_html_data_labels_iso_weeks_by_monday():
+def test_render_html_data_labels_iso_weeks_by_monday() -> None:
     # Sunday Nov 8, 2026 belongs to ISO week 45, which starts on Monday Nov 2.
     html = render_html_data(
         [[_utc(2026, 11, 8), 1, 100.0]], time_group="weeks", num_of_rows=0
@@ -486,7 +514,7 @@ def test_render_html_data_labels_iso_weeks_by_monday():
     assert "Week 45, 02 Nov" in html
 
 
-def test_compare_noise_accounts_for_tiny_cohorts():
+def test_compare_noise_accounts_for_tiny_cohorts() -> None:
     """One person in a one-person cohort can swing an equal-weight mean a lot.
 
     Six 1,000-person cohorts at 50% plus one cohort of one: that one person
@@ -501,14 +529,14 @@ def test_compare_noise_accounts_for_tiny_cohorts():
 
 
 @pytest.mark.parametrize("value", [0.0, 100.0])
-def test_compare_identical_extreme_windows_are_not_a_change(value):
+def test_compare_identical_extreme_windows_are_not_a_change(value: float) -> None:
     rows = [_row(f"w{i}", 50, value) for i in range(4)]
     result = _compare(rows, 1, window=2, as_percent=True)
     assert result["delta"] == 0
     assert result["noise"] is True
 
 
-def test_compare_with_one_cohort_per_side():
+def test_compare_with_one_cohort_per_side() -> None:
     """Yearly views compare one cohort against the one before."""
     rows = [_row("2025", 500, 30.0), _row("2026", 500, 40.0)]
     result = _compare(rows, 1, window=1, as_percent=True)
@@ -516,8 +544,8 @@ def test_compare_with_one_cohort_per_side():
     assert result["noise"] is False
 
 
-def test_chart_data_spread_and_key_periods():
-    rows = [
+def test_chart_data_spread_and_key_periods() -> None:
+    rows: list[list[Any]] = [
         [_utc(2026, 11, d), 10, 100.0, v]
         for d, v in zip(range(1, 6), [10, 20, 30, 40, None], strict=False)
     ]
@@ -532,19 +560,21 @@ def test_chart_data_spread_and_key_periods():
     assert few["key_periods"] == [0]
 
 
-def test_script_json_cannot_close_its_script_tag():
+def test_script_json_cannot_close_its_script_tag() -> None:
     payload = _script_json({"label": "</script><b>x</b>"})
     assert "<" not in payload
     assert json.loads(payload) == {"label": "</script><b>x</b>"}
 
 
-def test_render_html_data_reads_one_shot_iterables():
+def test_render_html_data_reads_one_shot_iterables() -> None:
     rows = [[_utc(2026, 11, 2), 3, 100.0, 50.0]]
     html = render_html_data(iter(rows), time_group="weeks", num_of_rows=1)
     assert "Week 45, 02 Nov" in html  # the table still has the row
 
 
-def test_render_html_data_leaves_unmeasured_averages_blank(frozen_now):
+def test_render_html_data_leaves_unmeasured_averages_blank(
+    frozen_now: datetime,
+) -> None:
     now = frozen_now
     html = render_html_data([[now - timedelta(days=1), 10, 100.0, 10.0]], num_of_rows=1)
     averages = [
@@ -553,7 +583,7 @@ def test_render_html_data_leaves_unmeasured_averages_blank(frozen_now):
     assert averages == ["100.0%", ""]  # day 1 is today: nothing measured yet
 
 
-def test_csv_labels_iso_weeks_like_the_table():
+def test_csv_labels_iso_weeks_like_the_table() -> None:
     # Jan 1, 2025 is in ISO week 1 of 2025, which starts on Monday Dec 30, 2024.
     rows = [[_utc(2025, 1, 1), 1, 100.0]]
     csv = render_csv_data(rows, time_group="weeks", num_of_rows=0)

@@ -17,7 +17,7 @@ from bitmapist import (
 )
 
 
-def test_mark_with_diff_days():
+def test_mark_with_diff_days() -> None:
     mark_event("active", 123, track_hourly=True)
 
     now = datetime.now(tz=UTC)
@@ -41,7 +41,7 @@ def test_mark_with_diff_days():
     assert 124 not in HourEvents("active", now.year, now.month, now.day, now.hour - 1)
 
 
-def test_mark_unmark():
+def test_mark_unmark() -> None:
     now = datetime.now(tz=UTC)
 
     mark_event("active", 125)
@@ -67,7 +67,7 @@ def test_system_accepts_client_and_pipeline() -> None:
     assert list(DayEvents.from_date("active", now)) == [1, 2]
 
 
-def test_mark_counts():
+def test_mark_counts() -> None:
     now = datetime.now(tz=UTC)
 
     assert MonthEvents("active", now.year, now.month).get_count() == 0
@@ -78,7 +78,7 @@ def test_mark_counts():
     assert len(MonthEvents("active", now.year, now.month)) == 2
 
 
-def test_mark_iter():
+def test_mark_iter() -> None:
     now = datetime.now(tz=UTC)
     ev = MonthEvents("active", now.year, now.month)
 
@@ -92,7 +92,7 @@ def test_mark_iter():
     assert list(ev) == [5, 55, 555, 5555]
 
 
-def test_different_dates():
+def test_different_dates() -> None:
     now = datetime.now(tz=UTC)
     yesterday = now - timedelta(days=1)
 
@@ -107,7 +107,7 @@ def test_different_dates():
     )
 
 
-def test_different_buckets():
+def test_different_buckets() -> None:
     now = datetime.now(tz=UTC)
 
     mark_event("active", 123)
@@ -117,7 +117,7 @@ def test_different_buckets():
     assert MonthEvents("tasks:completed", now.year, now.month).get_count() == 1
 
 
-def test_bit_operations():
+def test_bit_operations() -> None:
     now = datetime.now(tz=UTC)
     last_month = now - timedelta(days=30)
 
@@ -175,7 +175,7 @@ def test_bit_operations():
     active_2_months.delete()
 
 
-def test_bit_operations_complex():
+def test_bit_operations_complex() -> None:
     now = datetime.now(tz=UTC)
     tom = now + timedelta(days=1)
 
@@ -204,7 +204,7 @@ def test_bit_operations_complex():
     assert len(now_events) == len(both_events)
 
 
-def test_bitop_key_sharing():
+def test_bitop_key_sharing() -> None:
     today = datetime.now(tz=UTC)
 
     mark_event("task1", 111, now=today)
@@ -226,7 +226,7 @@ def test_bitop_key_sharing():
     assert len(ev1_both) == len(ev2_both) == 0
 
 
-def test_events_marked():
+def test_events_marked() -> None:
     now = datetime.now(tz=UTC)
 
     assert MonthEvents("active", now.year, now.month).get_count() == 0
@@ -238,7 +238,7 @@ def test_events_marked():
     assert MonthEvents("active", now.year, now.month).has_events_marked() is True
 
 
-def test_get_event_names():
+def test_get_event_names() -> None:
     event_names = {"foo", "bar", "baz", "spam", "egg"}
     for e in event_names:
         mark_event(e, 1)
@@ -246,7 +246,7 @@ def test_get_event_names():
     assert set(get_event_names(batch=2)) == event_names
 
 
-def test_get_event_names_prefix():
+def test_get_event_names_prefix() -> None:
     event_names = {"foo", "bar", "baz", "spam", "egg"}
     for e in event_names:
         mark_event(e, 1)
@@ -254,7 +254,7 @@ def test_get_event_names_prefix():
     assert set(get_event_names(prefix="b", batch=2)) == {"bar", "baz"}
 
 
-def test_bit_operations_magic():
+def test_bit_operations_magic() -> None:
     mark_event("foo", 1)
     mark_event("foo", 2)
     mark_event("bar", 2)
@@ -267,7 +267,7 @@ def test_bit_operations_magic():
     assert list(~foo & bar) == [3]
 
 
-def test_year_events(backend_type):
+def test_year_events(backend_type: str) -> None:
     if backend_type == "bitmapist-server":
         pytest.skip("bitmapist-server does not support multiple databases (db != 0)")
     mark_event("foo", 1, system="db1")

@@ -9,14 +9,14 @@ import time
 import warnings
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
 from bitmapist import delete_all_events, get_redis, setup_redis
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterator
 
 # Backend types
 BACKEND_REDIS = "redis"
@@ -84,14 +84,14 @@ BACKEND_CONFIGS = {
 }
 
 
-def is_socket_open(host, port):
+def is_socket_open(host: str, port: int) -> bool:
     """Helper function which tests is the socket open"""
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     sock.settimeout(0.1)
     return sock.connect_ex((host, port)) == 0
 
 
-def get_backend_status(backend_config):
+def get_backend_status(backend_config: BackendConfig) -> BackendStatus:
     """
     Check if a backend is available and how.
 
@@ -136,7 +136,7 @@ def get_backend_status(backend_config):
 
 
 @pytest.fixture(scope="session")
-def available_backends():
+def available_backends() -> list[str]:
     """
     Check which backend servers are available on the system.
     Checks for running servers (Docker) OR available binaries.
@@ -159,7 +159,7 @@ def available_backends():
 
 
 @pytest.fixture(params=[BACKEND_REDIS, BACKEND_BITMAPIST_SERVER], scope="session")
-def backend_type(request):
+def backend_type(request: pytest.FixtureRequest) -> str:
     """
     Parametrized fixture that will cause the entire test suite to run twice:
     once with Redis, once with bitmapist-server.
@@ -168,7 +168,9 @@ def backend_type(request):
 
 
 @pytest.fixture(scope="session")
-def backend_settings(backend_type, available_backends):
+def backend_settings(
+    backend_type: str, available_backends: list[str]
+) -> dict[str, Any]:
     """
     Provides backend-specific configuration.
     Skips tests if the requested backend is not available.
@@ -200,7 +202,9 @@ def backend_settings(backend_type, available_backends):
 
 
 @pytest.fixture(scope="session", autouse=True)
-def backend_server(backend_settings, tmp_path_factory):
+def backend_server(
+    backend_settings: dict[str, Any], tmp_path_factory: pytest.TempPathFactory
+) -> Iterator[subprocess.Popen[bytes] | None]:
     """
     Smart backend server management with auto-detection.
 
@@ -246,7 +250,7 @@ def backend_server(backend_settings, tmp_path_factory):
 
 
 @pytest.fixture(scope="session", autouse=True)
-def setup_redis_for_bitmapist(backend_settings):
+def setup_redis_for_bitmapist(backend_settings: dict[str, Any]) -> None:
     """Setup Redis connection for current backend"""
     port = backend_settings["port"]
 
@@ -256,7 +260,9 @@ def setup_redis_for_bitmapist(backend_settings):
 
 
 @pytest.fixture(scope="session", autouse=True)
-def check_existing_data(backend_settings, setup_redis_for_bitmapist):
+def check_existing_data(
+    backend_settings: dict[str, Any], setup_redis_for_bitmapist: None
+) -> None:
     """
     Check for existing data at session start.
     Fails if too many keys exist (likely production data).
@@ -287,11 +293,11 @@ def check_existing_data(backend_settings, setup_redis_for_bitmapist):
 
 
 @pytest.fixture(autouse=True)
-def clean_redis():
+def clean_redis() -> None:
     delete_all_events()
 
 
-def pytest_report_header(config):
+def pytest_report_header(config: pytest.Config) -> list[str]:
     """Add backend information to pytest header"""
     headers = []
 
@@ -312,7 +318,7 @@ def pytest_report_header(config):
     return headers
 
 
-def start_backend_server(command):
+def start_backend_server(command: list[str]) -> subprocess.Popen[bytes]:
     """Helper function starting backend server (Redis or bitmapist-server)"""
     devzero = open(os.devnull)
     devnull = open(os.devnull, "w")
@@ -327,7 +333,7 @@ def start_backend_server(command):
     return proc
 
 
-def wait_for_socket(host, port, seconds=10):
+def wait_for_socket(host: str, port: int, seconds: int = 10) -> None:
     """Check if socket is up for :param:`seconds` sec, raise an error otherwise"""
     polling_interval = 0.1
     iterations = int(seconds / polling_interval)
