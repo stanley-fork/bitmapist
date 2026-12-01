@@ -24,5 +24,6 @@ repos:
       - id: mypy
         additional_dependencies:
           - types-python-dateutil
-          # redis-py ships its own types; keep the range in sync with pyproject.toml.
-          - redis>=2.10,<6.0
+          # redis-py < 8 types sync results as `Awaitable[Any] | Any`; these
+          # stubs are precise. Drop them once the redis pin allows >= 8.
+          - types-redis
