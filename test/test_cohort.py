@@ -7,6 +7,7 @@ import pytest
 import bitmapist.cohort
 from bitmapist import WeekEvents, mark_event
 from bitmapist.cohort import (
+    EventNames,
     _chart_data,
     _compare,
     _complete_periods,
@@ -224,10 +225,10 @@ def test_render_html_form_rejects_unknown_entries() -> None:
 
 
 def _first_row(
-    select1: str | list[str],
-    select2: str | list[str],
-    select1b: str | None = None,
-    select2b: str | None = None,
+    select1: EventNames,
+    select2: EventNames,
+    select1b: EventNames = None,
+    select2b: EventNames = None,
 ) -> list[Any]:
     rows = get_dates_data(
         select1,
