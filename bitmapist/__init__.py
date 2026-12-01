@@ -87,7 +87,7 @@ import calendar
 import threading
 from collections import defaultdict
 from datetime import UTC, date, datetime, timedelta
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 import redis
 
@@ -308,7 +308,8 @@ def get_event_names(
 def delete_all_events(system: str = "default") -> None:
     """Delete all events from the database."""
     cli = get_redis(system)
-    keys = cli.keys("trackist_*")
+    # redis-py types sync results as `Awaitable[Any] | Any`, hence the cast.
+    keys = cast("list[bytes]", cli.keys("trackist_*"))
     if keys:
         cli.delete(*keys)
 
@@ -316,7 +317,7 @@ def delete_all_events(system: str = "default") -> None:
 def delete_temporary_bitop_keys(system: str = "default") -> None:
     """Delete all temporary keys that are used when using bit operations."""
     cli = get_redis(system)
-    keys = cli.keys("trackist_bitop_*")
+    keys = cast("list[bytes]", cli.keys("trackist_bitop_*"))
     if keys:
         cli.delete(*keys)
 
