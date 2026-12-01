@@ -75,13 +75,26 @@ from mako.lookup import TemplateLookup
 
 from bitmapist import (
     BitOpAnd,
+    BitOperation,
     DayEvents,
     GenericPeriodEvents,
     MonthEvents,
+    System,
     WeekEvents,
     YearEvents,
     delete_runtime_bitop_keys,
 )
+
+# (title, section, [(label, event), ...]); searching matches the section name.
+OptionGroup = tuple[str | None, str, list[tuple[str, str]]]
+# A (label, event) pair, or a '---' / '--- Title' separator.
+Selection = str | Sequence[Any]
+# One event name, several that must all match, or nothing.
+EventNames = str | Iterable[str] | None
+# What the cohort counts: one period's events, or several ANDed together.
+_Events = GenericPeriodEvents | BitOperation
+# Builds one period's events for an event name, e.g. `_day_events_fn`.
+_EventsFn = Callable[[str, date, System], _Events]
 
 # --- HTML rendering
 
@@ -106,22 +119,22 @@ def _read_vendor_asset(relative_path: str) -> str:
 
 
 def render_html_form(
-    action_url,
-    selections1,
-    selections1b=None,
-    selections2=None,
-    selections2b=None,
+    action_url: str,
+    selections1: Sequence[Selection],
+    selections1b: Sequence[Selection] | None = None,
+    selections2: Sequence[Selection] | None = None,
+    selections2b: Sequence[Selection] | None = None,
     time_group: Literal["days", "weeks", "months", "years"] = "days",
-    select1=None,
-    select1b=None,
-    select2=None,
-    select2b=None,
+    select1: EventNames = None,
+    select1b: EventNames = None,
+    select2: EventNames = None,
+    select2b: EventNames = None,
     as_percent: bool = True,
     num_results: int = 31,
     num_of_rows: int = 12,
     start_date: str | None = None,
     include_assets: bool = True,
-):
+) -> str:
     """
     Render a HTML form that can be used to query the data in bitmapist.
 
@@ -179,12 +192,6 @@ def render_html_form(
     )
 
 
-# (title, section, [(label, event), ...]); searching matches the section name.
-OptionGroup = tuple[str | None, str, list[tuple[str, str]]]
-# A (label, event) pair, or a '---' / '--- Title' separator.
-Selection = str | Sequence[Any]
-
-
 def _option_groups_with_extra(
     selections: Sequence[Selection], extra: Sequence[Selection] | None
 ) -> list[OptionGroup]:
@@ -236,13 +243,13 @@ def _option_groups(selections: Iterable[Selection]) -> list[OptionGroup]:
 
 
 def render_html_data(
-    dates_data,
+    dates_data: Iterable[Sequence[Any]],
     as_percent: bool = True,
     time_group: Literal["days", "weeks", "months", "years"] = "days",
     num_results: int = 31,
     num_of_rows: int = 12,
     start_date: str | None = None,
-):
+) -> str:
     """
     Render's data as HTML, inside a TABLE element, with a collapsible
     "Visualize" section above it that charts the same numbers.
@@ -434,13 +441,13 @@ def _compare(rows: list[dict], k: int, window: int, as_percent: bool) -> dict:
 
 
 def render_csv_data(
-    dates_data,
+    dates_data: Iterable[Sequence[Any]],
     as_percent: bool = True,
     time_group: Literal["days", "weeks", "months", "years"] = "days",
     num_results: int = 31,
     num_of_rows: int = 12,
     start_date: str | None = None,
-):
+) -> str:
     """Render's data as CSV."""
     return (
         get_lookup()
@@ -460,17 +467,17 @@ def render_csv_data(
 
 
 def get_dates_data(
-    select1,
-    select2,
-    select1b=None,
-    select2b=None,
+    select1: EventNames,
+    select2: EventNames,
+    select1b: EventNames = None,
+    select2b: EventNames = None,
     time_group: Literal["days", "weeks", "months", "years"] = "days",
-    system="default",
+    system: System = "default",
     as_percent: bool = True,
     num_results: int = 31,
     num_of_rows: int = 12,
     start_date: str | None = None,
-):
+) -> list[list[Any]]:
     """
     Fetch the data from bitmapist.
 
@@ -591,7 +598,7 @@ def get_dates_data(
     return dates
 
 
-def _event_names(*selections) -> list[str]:
+def _event_names(*selections: EventNames) -> list[str]:
     """Flatten event names given as strings or lists, dropping blanks and repeats."""
     names: list[str] = []
     for selection in selections:
@@ -603,7 +610,9 @@ def _event_names(*selections) -> list[str]:
     return names
 
 
-def _all_of(names: list[str], fn_get_events, when, system: str):
+def _all_of(
+    names: list[str], fn_get_events: _EventsFn, when: date, system: System
+) -> _Events:
     """Users who did every event in `names` during the period containing `when`."""
     events = [fn_get_events(name, when, system) for name in names]
     return events[0] if len(events) == 1 else BitOpAnd(system, *events)
@@ -614,7 +623,7 @@ def _all_of(names: list[str], fn_get_events, when, system: str):
 CUSTOM_HANDLERS: dict[str, Callable[..., Any]] = {}
 
 
-def set_custom_handler(event_name: str, callback) -> None:
+def set_custom_handler(event_name: str, callback: Callable[..., Any]) -> None:
     """
     Set a custom handler for `event_name`.
     This makes it possible to construct event names that are complex
@@ -651,32 +660,34 @@ def set_custom_handler(event_name: str, callback) -> None:
 # --- Private
 
 
-def _dispatch(key: str, cls: type[GenericPeriodEvents], cls_args):
+def _dispatch(
+    key: str, cls: type[GenericPeriodEvents], cls_args: tuple[Any, ...]
+) -> _Events:
     if key in CUSTOM_HANDLERS:
         return CUSTOM_HANDLERS[key](key, cls, cls_args)
     return cls(key, *cls_args)
 
 
-def _day_events_fn(key: str, date: date, system: str):
+def _day_events_fn(key: str, date: date, system: System) -> _Events:
     cls = DayEvents
     cls_args = (date.year, date.month, date.day, system)
     return _dispatch(key, cls, cls_args)
 
 
-def _weeks_events_fn(key: str, date: date, system: str):
+def _weeks_events_fn(key: str, date: date, system: System) -> _Events:
     cls = WeekEvents
     iso_year, iso_week, _ = date.isocalendar()
     cls_args = (iso_year, iso_week, system)
     return _dispatch(key, cls, cls_args)
 
 
-def _month_events_fn(key: str, date: date, system: str):
+def _month_events_fn(key: str, date: date, system: System) -> _Events:
     cls = MonthEvents
     cls_args = (date.year, date.month, system)
     return _dispatch(key, cls, cls_args)
 
 
-def _year_events_fn(key: str, date: date, system: str):
+def _year_events_fn(key: str, date: date, system: System) -> _Events:
     cls = YearEvents
     cls_args = (date.year, system)
     return _dispatch(key, cls, cls_args)
