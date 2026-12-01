@@ -11,6 +11,7 @@ from bitmapist import (
     WeekEvents,
     YearEvents,
     get_event_names,
+    get_redis,
     mark_event,
     unmark_event,
 )
@@ -48,6 +49,22 @@ def test_mark_unmark():
 
     unmark_event("active", 125)
     assert 125 not in MonthEvents("active", now.year, now.month)
+
+
+def test_system_accepts_client_and_pipeline() -> None:
+    now = datetime.now(tz=UTC)
+    client = get_redis("default")
+
+    mark_event("active", 1, system=client, now=now)
+    assert 1 in DayEvents.from_date("active", now, system=client)
+
+    # With a pipeline, the caller decides when the commands are sent.
+    pipe = client.pipeline()
+    mark_event("active", 2, system=pipe, now=now, use_pipeline=False)
+    assert 2 not in DayEvents.from_date("active", now)
+    pipe.execute()
+
+    assert list(DayEvents.from_date("active", now)) == [1, 2]
 
 
 def test_mark_counts():
