@@ -823,6 +823,25 @@ def test_render_html_form_offers_the_funnel_only_when_the_host_does() -> None:
     assert '<option value="0" selected="selected">Entry day only</option>' in html
 
 
+def test_render_html_form_shows_back_a_step_it_doesnt_offer() -> None:
+    selections = [("Signed up", "signup")]
+    html = render_html_form(
+        "/",
+        selections1=selections,
+        mode="funnel",
+        funnel=["signup", "gone<b>"],
+        funnel_selections=selections,
+        time_group="weeks",
+        funnel_window=5,
+    )
+    step = html.split('name="funnel"')[2]
+    assert (
+        '<option value="gone&lt;b&gt;" selected="selected">gone&lt;b&gt; (not available)'
+    ) in step
+    # A window that isn't a preset comes back, in the unit of the periods.
+    assert '<option value="5" selected="selected">+5 weeks</option>' in html
+
+
 def _funnel(steps: list[tuple[str, int]], **data: Any) -> dict[str, Any]:
     return {
         "time_group": "weeks",

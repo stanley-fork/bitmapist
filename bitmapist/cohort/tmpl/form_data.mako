@@ -280,8 +280,8 @@ form.cohort_form {
     overflow-wrap: anywhere;
 }
 
-/* Only the fields of the chosen mode show; the others are also disabled, so
-   they don't submit. */
+/* Only the fields of the chosen mode show. The others still submit, so their
+   events survive a run. */
 .cohort_form[data-mode="cohort"] [data-for-mode="funnel"],
 .cohort_form[data-mode="funnel"] [data-for-mode="cohort"] {
     display: none;
@@ -459,13 +459,14 @@ form.cohort_form input[type='submit']:hover {
     <fieldset class="cohort_funnel_input" data-for-mode="funnel" data-min-steps="${ funnel_min_steps }" data-max-steps="${ funnel_max_steps }" data-step-id="${ form_id }-step-">
         <legend>Funnel steps</legend>
         <p class="cohort_funnel_hint">People enter with step 1. Each later step also counts them only if they did it in the window, in any order.</p>
+        <% known = {value for _title, _section, options in funnel_groups for _label, value in options} %>
         <ol class="cohort_steps">
             %for k, step in enumerate(funnel_steps):
-            ${ render_step(k, step, funnel_groups, form_id, mode == 'funnel') }
+            ${ render_step(k, step, funnel_groups, known, form_id, mode == 'funnel') }
             %endfor
         </ol>
         <button type="button" class="cohort_add_step" disabled="disabled">+ Add step</button>
-        <template class="cohort_step_template">${ render_step(None, '', funnel_groups, form_id, True) }</template>
+        <template class="cohort_step_template">${ render_step(None, '', funnel_groups, known, form_id, True) }</template>
     </fieldset>
     %endif
 
@@ -498,17 +499,15 @@ form.cohort_form input[type='submit']:hover {
                 Cohorts to show
                 %endif
                 <select name="num_results">
-                    <option value="7" ${ 'selected="selected"' if num_results == 7 else '' }>7</option>
-                    <option value="28" ${ 'selected="selected"' if num_results == 28 else '' }>28</option>
-                    <option value="31" ${ 'selected="selected"' if num_results == 31 else '' }>31</option>
+                    <% presets = (7, 28, 31, None, 12, 24, None, 4, 52, 104) %>
+                    %for value in presets:
+                    %if value is None:
                     <option value="" disabled="disabled">----</option>
-                    <option value="12" ${ 'selected="selected"' if num_results == 12 else '' }>12</option>
-                    <option value="24" ${ 'selected="selected"' if num_results == 24 else '' }>24</option>
-                    <option value="" disabled="disabled">----</option>
-                    <option value="4" ${ 'selected="selected"' if num_results == 4 else '' }>4</option>
-                    <option value="52" ${ 'selected="selected"' if num_results == 52 else '' }>52</option>
-                    <option value="104" ${ 'selected="selected"' if num_results == 104 else '' }>104</option>
-                    %if num_results not in (7, 28, 31, 12, 24, 4, 52, 104):
+                    %else:
+                    <option value="${ value }" ${ 'selected="selected"' if num_results == value else '' }>${ value }</option>
+                    %endif
+                    %endfor
+                    %if num_results not in presets:
                     <option value="${ num_results }" selected="selected">${ num_results }</option>
                     %endif
                 </select>
@@ -665,6 +664,12 @@ form.cohort_form input[type='submit']:hover {
         });
     }
 
+    function offers(select, value) {
+        return Array.prototype.some.call(select.options, function (option) {
+            return option.value === value && !option.disabled;
+        });
+    }
+
     function pick(select, values) {
         if (select.tomselect) {
             select.tomselect.setValue(select.multiple ? values : values[0], true);
@@ -722,14 +727,18 @@ form.cohort_form input[type='submit']:hover {
         });
         var first = picked(side1);
         var second = picked(side2);
+        // Hosts can offer different events to each mode: copy only when every
+        // event has somewhere to go, or the copy would be partial.
         if (mode === 'funnel' && !chosen.some(Boolean)) {
             // Step 1 is where people enter: without it, copy nothing.
-            if (first.length !== 1) {
+            var goal1 = second.length === 1 && second[0] !== first[0] ? second[0] : null;
+            if (first.length !== 1 || !offers(steps[0], first[0])
+                    || (goal1 && !offers(steps[1], goal1))) {
                 return;
             }
             pick(steps[0], first);
-            if (second.length === 1 && second[0] !== first[0]) {
-                pick(steps[1], second);
+            if (goal1) {
+                pick(steps[1], [goal1]);
             }
             markUsed(list);
         } else if (mode === 'cohort' && !first.length && !second.length) {
@@ -737,7 +746,7 @@ form.cohort_form input[type='submit']:hover {
             // the first and last rows themselves, not the nearest filled ones.
             var entry = chosen[0];
             var goal = chosen[chosen.length - 1];
-            if (entry && goal && chosen.length > 1) {
+            if (entry && goal && chosen.length > 1 && offers(side1, entry) && offers(side2, goal)) {
                 pick(side1, [entry]);
                 pick(side2, [goal]);
             }
@@ -807,7 +816,7 @@ form.cohort_form input[type='submit']:hover {
         }
     }
 
-    function setupSteps(form, fieldset) {
+    function setupSteps(fieldset) {
         var list = fieldset.querySelector('.cohort_steps');
         var add = fieldset.querySelector('.cohort_add_step');
         var template = fieldset.querySelector('.cohort_step_template');
@@ -904,7 +913,7 @@ form.cohort_form input[type='submit']:hover {
         }
         var fieldset = form.querySelector('.cohort_funnel_input');
         if (fieldset) {
-            setupSteps(form, fieldset);
+            setupSteps(fieldset);
         }
         var timeGroup = form.querySelector('select[name="time_group"]');
         var windowSelect = form.querySelector('select.cohort_window');
@@ -923,8 +932,8 @@ form.cohort_form input[type='submit']:hover {
 
     // Wire the forms first, so the switch and steps work even if a picker fails.
     var forms = Array.prototype.slice.call(document.querySelectorAll('.cohort_form:not([data-wired])'));
-    forms.forEach(wire);
     try {
+        forms.forEach(wire);
         each(document.querySelectorAll('.cohort_form select.cohort-event-select'), enhance);
         if (typeof TomSelect === 'undefined') {
             // Library failed to load for some reason; leave the native <select>s
@@ -965,7 +974,7 @@ form.cohort_form input[type='submit']:hover {
     </select>
 </%def>
 
-<%def name="render_step(index, step, groups, form_id, required)">
+<%def name="render_step(index, step, groups, known, form_id, required)">
     <%
         # The template row (index None) is numbered and given an id by the script.
         number = '' if index is None else index + 1
@@ -975,7 +984,7 @@ form.cohort_form input[type='submit']:hover {
         <label class="cohort_lead" ${ 'for="%s"' % step_id if step_id else '' | n }>Step ${ number }${ ' (entry)' if index == 0 else '' }</label>
         <select name="funnel" ${ 'id="%s"' % step_id if step_id else '' | n } class="cohort-event-select cohort-step-select" ${ 'required="required"' if required else '' } data-placeholder="Choose an event&hellip;">
             <option value=""></option>
-            %if step and step not in {value for _title, _section, options in groups for _label, value in options}:
+            %if step and step not in known:
             <option value="${ step | h }" selected="selected">${ step | h } (not available)</option>
             %endif
             %for title, section, options in groups:
