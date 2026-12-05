@@ -10,6 +10,7 @@ from bitmapist import (
     MonthEvents,
     WeekEvents,
     YearEvents,
+    _bitop_key_prefix,
     get_event_names,
     get_redis,
     mark_event,
@@ -224,6 +225,28 @@ def test_bitop_key_sharing() -> None:
     assert len(ev1_both) == len(ev2_both) == 2
     ev1_both.delete()
     assert len(ev1_both) == len(ev2_both) == 0
+
+
+def test_bitop_key_prefix_names_the_bitops_built_in_its_block() -> None:
+    today = datetime.now(tz=UTC)
+    mark_event("task1", 111, now=today)
+    mark_event("task2", 111, now=today)
+    task1 = DayEvents("task1", today.year, today.month, today.day)
+    task2 = DayEvents("task2", today.year, today.month, today.day)
+
+    shared = BitOpAnd(task1, task2)
+    with _bitop_key_prefix("trackist_bitop_mine_"):
+        mine = BitOpAnd(task1, task2)
+        nested = BitOpOr(mine, task1)
+    after = BitOpAnd(task1, task2)
+
+    assert mine.redis_key.startswith("trackist_bitop_mine_AND_")
+    assert nested.redis_key.startswith("trackist_bitop_mine_OR_trackist_bitop_mine_")
+    assert after.redis_key == shared.redis_key  # shared names again after the block
+    shared.delete()
+    assert len(mine) == 1  # another request deleting the shared key can't touch it
+    with pytest.raises(ValueError, match="trackist_bitop_"), _bitop_key_prefix("mine_"):
+        pass
 
 
 def test_events_marked() -> None:
