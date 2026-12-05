@@ -1,10 +1,9 @@
 import json
 import random
 import re
-from collections import defaultdict
 from datetime import UTC, date, datetime, timedelta, timezone, tzinfo
 from typing import Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 
@@ -18,6 +17,7 @@ from bitmapist import (
 )
 from bitmapist.cohort import (
     EventNames,
+    TimeGroup,
     _chart_data,
     _compare,
     _complete_periods,
@@ -30,14 +30,6 @@ from bitmapist.cohort import (
     render_html_form,
     render_html_funnel,
 )
-
-
-@pytest.fixture(autouse=True)
-def _own_bitop_registry(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Each test starts with an empty BitOp registry and leaves none behind."""
-    monkeypatch.setattr(
-        bitmapist.local_thread, "bitop_keys", defaultdict(set), raising=False
-    )
 
 
 @pytest.fixture
@@ -835,6 +827,10 @@ def test_funnel_with_a_custom_handler_step(monkeypatch: pytest.MonkeyPatch) -> N
     # Both entry windows reach the 3rd; the handler builds it once.
     assert len(built) == len(set(built)) == 3
     assert len(callers) == 2
+    # Only the caller's BitOp is still registered, so a long-lived thread
+    # doesn't collect the handler's keys.
+    registered = bitmapist._bitop_keys()
+    assert [key for keys in registered.values() for key in keys] == [callers.redis_key]
     assert get_redis().keys("trackist_bitop_*") == [callers.redis_key.encode()]
 
 
@@ -862,6 +858,27 @@ def test_funnel_custom_handler_keys_are_its_own(
     assert get_redis().keys("trackist_bitop_*") == []
 
 
+def test_funnel_custom_handler_that_raises_leaves_nothing_behind(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def broken(key: str, cls: Any, cls_args: tuple[Any, ...]) -> Any:
+        cls("web", *cls_args) | cls("ios", *cls_args)
+        raise RuntimeError("handler failed")
+
+    monkeypatch.setitem(bitmapist.cohort.CUSTOM_HANDLERS, "broken", broken)
+    mark_event("a", 1, now=_day(2))
+    with pytest.raises(RuntimeError, match="handler failed"):
+        get_funnel_data(
+            ["a", "broken"],
+            num_results=1,
+            window=0,
+            start_date="2026-11-02",
+            now=_day(30),
+        )
+    assert get_redis().keys("trackist_bitop_*") == []
+    assert not any(bitmapist._bitop_keys().values())
+
+
 def test_funnel_custom_handler_cleans_up_its_own_database(
     backend_type: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -873,9 +890,10 @@ def test_funnel_custom_handler_cleans_up_its_own_database(
         system = cls_args[-1]
         return BitOpOr(system, cls(web, *cls_args), cls(ios, *cls_args))
 
-    # Event names of this test's own, so cleanup can't touch anything else in
-    # database 1, which the test fixtures don't check is empty.
+    # Event and scratch names of this test's own, so cleanup can't touch
+    # anything else in database 1, which the test fixtures don't check is empty.
     token = uuid4().hex
+    monkeypatch.setattr(bitmapist.cohort, "uuid4", lambda: UUID(token))
     entry, web, ios = (f"{name}_{token}" for name in ("a", "web", "ios"))
     monkeypatch.setitem(bitmapist.cohort.CUSTOM_HANDLERS, "web_or_ios", web_or_ios)
     db1 = get_redis("db1")
@@ -905,8 +923,13 @@ def test_funnel_keeps_few_scratch_keys_and_expires_them(
 
     def any_web(key: str, cls: Any, cls_args: tuple[Any, ...]) -> Any:
         # Called mid-run, once per new period: what does the call hold now?
-        keys = get_redis().keys("trackist_bitop_funnel_*")
-        live.append([get_redis().ttl(key) for key in keys])
+        cli = get_redis()
+        keys = cli.keys("trackist_bitop_funnel_*")
+        live.append([cli.ttl(key) for key in keys])
+        if len(live) == 3:
+            # Nearly expired: whatever the run keeps must get its expiry back.
+            for name in keys:
+                cli.expire(name, 60)
         return cls("web", *cls_args)
 
     monkeypatch.setitem(bitmapist.cohort.CUSTOM_HANDLERS, "any_web", any_web)
@@ -929,6 +952,7 @@ def test_funnel_keeps_few_scratch_keys_and_expires_them(
     # Entries free what they're done with, so a longer range holds no more.
     assert peak(4) == peak(16)
     assert all(0 < ttl <= 3600 for ttls in live for ttl in ttls)
+    assert all(ttl > 60 for ttls in live[3:] for ttl in ttls)
 
 
 @pytest.mark.parametrize(
@@ -937,6 +961,19 @@ def test_funnel_keeps_few_scratch_keys_and_expires_them(
 def test_funnel_rejects_too_few_too_many_or_repeated_steps(steps: list[str]) -> None:
     with pytest.raises(ValueError, match="step"):
         get_funnel_data(steps, now=_day(30))
+
+
+@pytest.mark.parametrize(
+    ("time_group", "window", "num_results"),
+    [("days", 999_999, 1), ("months", 0, 99_999), ("years", 9_000, 1)],
+)
+def test_funnel_rejects_a_range_past_the_calendar(
+    time_group: TimeGroup, window: int, num_results: int
+) -> None:
+    with pytest.raises(ValueError, match="past year 1 or 9999"):
+        get_funnel_data(
+            ["a", "b"], time_group, num_results=num_results, window=window, now=_day(30)
+        )
 
 
 def test_render_html_form_offers_the_funnel_only_when_the_host_does() -> None:

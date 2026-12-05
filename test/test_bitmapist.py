@@ -1,3 +1,4 @@
+import threading
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -247,6 +248,25 @@ def test_bitop_key_prefix_names_the_bitops_built_in_its_block() -> None:
     assert len(mine) == 1  # another request deleting the shared key can't touch it
     with pytest.raises(ValueError, match="trackist_bitop_"), _bitop_key_prefix("mine_"):
         pass
+
+
+def test_bitop_key_prefix_restores_the_outer_one_and_stays_on_its_thread() -> None:
+    today = datetime.now(tz=UTC)
+    day = DayEvents("task1", today.year, today.month, today.day)
+    other = DayEvents("task2", today.year, today.month, today.day)
+    elsewhere: list[str] = []
+    with _bitop_key_prefix("trackist_bitop_outer_"):
+        with pytest.raises(RuntimeError), _bitop_key_prefix("trackist_bitop_inner_"):
+            assert BitOpAnd(day, other).redis_key.startswith("trackist_bitop_inner_")
+            raise RuntimeError
+        assert BitOpAnd(day, other).redis_key.startswith("trackist_bitop_outer_")
+        thread = threading.Thread(
+            target=lambda: elsewhere.append(BitOpAnd(day, other).redis_key)
+        )
+        thread.start()
+        thread.join()
+    assert elsewhere[0].startswith("trackist_bitop_AND_")
+    assert BitOpAnd(day, other).redis_key.startswith("trackist_bitop_AND_")
 
 
 def test_events_marked() -> None:

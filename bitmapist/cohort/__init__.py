@@ -830,23 +830,32 @@ def get_funnel_data(
     # Bitmap periods are UTC, so compare in UTC whatever zone `now` is in.
     now = (now or datetime.now(tz=UTC)).astimezone(UTC)
     current = _period_start(now, time_group)
+    start = None
     if start_date:
         start = datetime.strptime(start_date, "%Y-%m-%d").replace(tzinfo=UTC)
         if start.date() > now.date():
             raise ValueError(f"start_date {start_date} is in the future")
-        first = _period_start(start, time_group)
-    else:
-        # The newest entry period whose window has ended, and the ones before.
-        newest = _shift(current, time_group, -(window + 1))
-        first = _shift(newest, time_group, -(num_results - 1))
-    entries = []
-    for i in range(num_results):
-        entry = _shift(first, time_group, i)
-        if entry > current:
-            break  # later entries can't have a closed window either
-        entries.append(entry)
-    # A window has ended once the period after its last one has started.
-    closed = [entry for entry in entries if _shift(entry, time_group, window) < current]
+    try:
+        if start:
+            first = _period_start(start, time_group)
+        else:
+            # The newest entry period whose window has ended, and the ones before.
+            newest = _shift(current, time_group, -(window + 1))
+            first = _shift(newest, time_group, -(num_results - 1))
+        entries = []
+        for i in range(num_results):
+            entry = _shift(first, time_group, i)
+            if entry > current:
+                break  # later entries can't have a closed window either
+            entries.append(entry)
+        # A window has ended once the period after its last one has started.
+        closed = [
+            entry for entry in entries if _shift(entry, time_group, window) < current
+        ]
+    except (OverflowError, ValueError):
+        raise ValueError(
+            f"window {window} and num_results {num_results} reach past year 1 or 9999"
+        ) from None
 
     counts = [0] * len(names)
     if closed:
@@ -1002,13 +1011,14 @@ class _Scratch:
         one round trip, so a long call can't lose a running union.
         """
         drop = self.keys - keep
-        self.keys -= drop
         with self.cli.pipeline(transaction=False) as pipe:
             if drop:
                 pipe.delete(*drop)
-            for key in self.keys:
+            for key in self.keys - drop:
                 pipe.expire(key, _SCRATCH_TTL)
             pipe.execute()
+        # Only once they're gone, so the final cleanup still has them if not.
+        self.keys -= drop
 
     def drop(self, keys: Iterable[str]) -> None:
         """Delete these keys if this call made them; anything else is left alone."""
