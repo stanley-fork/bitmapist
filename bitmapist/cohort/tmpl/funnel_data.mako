@@ -9,8 +9,14 @@ def count(value):
 def share(value):
     if value is None:
         return "—"
-    if value == 100:
-        return "100%"
+    if value in (0, 100):
+        return f"{value:g}%"
+    # A share that isn't all or nothing never reads as 100% or 0%, which the
+    # counts beside it would contradict.
+    if value >= 99.95:
+        return ">99.9%"
+    if value < 0.01:
+        return "<0.01%"
     # Late steps are often well under 1%; keep them distinguishable.
     return f"{value:.2f}%" if value < 1 else f"{value:.1f}%"
 %>
@@ -146,7 +152,7 @@ def share(value):
     %if empty is None:
     <p class="cohort_funnel_headline">
         <strong>${ count(matched) }</strong> of ${ count(entrants) } entrants matched all ${ len(rows) } steps
-        <strong>(${ share(overall) })</strong>
+        <strong>(${ share(overall) | h })</strong>
     </p>
     %endif
     %if scope:
@@ -176,10 +182,10 @@ def share(value):
                 <th scope="row"><span>${ k + 1 }</span>${ row['label'] | h }<code>${ row['event'] | h }</code></th>
                 <td class="cohort_funnel_num">${ count(row['count']) }</td>
                 <td class="cohort_funnel_share">
-                    <span class="cohort_funnel_bar" aria-hidden="true"><span class="${ 'cohort_funnel_some' if row['count'] else '' }" style="width: ${ '%.2f' % (row['of_entrants'] or 0) }%"></span></span>${ share(row['of_entrants']) }
+                    <span class="cohort_funnel_bar" aria-hidden="true"><span class="${ 'cohort_funnel_some' if row['count'] else '' }" style="width: ${ '%.2f' % (row['of_entrants'] or 0) }%"></span></span>${ share(row['of_entrants']) | h }
                 </td>
                 %if steps_between:
-                <td class="cohort_funnel_num">${ share(row['of_previous']) }</td>
+                <td class="cohort_funnel_num">${ share(row['of_previous']) | h }</td>
                 %endif
                 <td class="cohort_funnel_num ${ 'cohort_funnel_lost' if row['lost'] else '' }">${ '—' if row['lost'] is None else ('−' + count(row['lost']) if row['lost'] else '0') }</td>
             </tr>

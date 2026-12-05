@@ -327,12 +327,11 @@ def render_html_funnel(
 
     if window == 0:
         within = f"in the entry {one} itself"
-        window_text = f"entry {one} only"
+    elif window == 1:
+        within = f"in the entry {one} or the next"
     else:
-        within = f"in the entry {one} or the {window} after it"
-        if window == 1:
-            within = f"in the entry {one} or the next"
-        window_text = f"entry {one} + {window} more"
+        within = f"in the entry {one} or the {window} {many} after it"
+    window_text = f"entry {one} only" if window == 0 else f"entry {one} + {window} more"
     left_out = funnel_data["periods"] - counted["count"]
     scope = None
     if counted["count"]:
@@ -357,10 +356,10 @@ def render_html_funnel(
     if not counted["count"]:
         empty = (
             f"No entry {one} in this range has a closed window yet. Pick an earlier"
-            " start date or a shorter window."
+            f" start date{' or a shorter window' if window else ''}."
         )
     elif not entrants:
-        empty = f"Nobody did step 1 in the counted {many}."
+        empty = f"Nobody did step 1 in the counted {one if counted['count'] == 1 else many}."
     else:
         empty = None
 

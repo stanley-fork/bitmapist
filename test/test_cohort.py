@@ -813,18 +813,56 @@ def test_render_html_funnel_shows_a_row_per_step() -> None:
         "8 complete weeks · 14 Sep 2026 – 2 Nov 2026 · window: entry week + 3 more"
         " · 4 newer weeks left out, their windows are still open"
     ) in html
+    assert (
+        "every step down to that row in the entry week or the 3 weeks after it" in html
+    )
     assert "The order of the steps isn&#39;t checked." in html
 
     two_steps = render_html_funnel(_funnel([("signup", 2000), ("task", 1500)]))
     assert "% of previous" not in two_steps  # the same as % of entrants
 
 
+def test_render_html_funnel_never_rounds_a_share_to_all_or_nothing() -> None:
+    almost_all = render_html_funnel(_funnel([("a", 2000), ("b", 1999)]))
+    assert "<strong>(&gt;99.9%)</strong>" in almost_all
+    assert ">−1<" in almost_all
+    almost_none = render_html_funnel(_funnel([("a", 1_000_000), ("b", 1)]))
+    assert "<strong>(&lt;0.01%)</strong>" in almost_none
+    nobody = render_html_funnel(_funnel([("a", 2000), ("b", 0)]))
+    assert "<strong>(0%)</strong>" in nobody
+
+
 def test_render_html_funnel_explains_an_empty_funnel() -> None:
     no_windows = _funnel(
         [("a", 0), ("b", 0)], counted={"count": 0, "first": None, "last": None}
     )
-    assert "has a closed window yet" in render_html_funnel(no_windows)
-    assert "Nobody did step 1" in render_html_funnel(_funnel([("a", 0), ("b", 0)]))
+    assert "Pick an earlier start date or a shorter window." in render_html_funnel(
+        no_windows
+    )
+    # There's no shorter window than the entry period alone.
+    assert "Pick an earlier start date." in render_html_funnel(
+        {**no_windows, "window": 0}
+    )
+    assert "Nobody did step 1 in the counted weeks." in render_html_funnel(
+        _funnel([("a", 0), ("b", 0)])
+    )
+    one_week = {"count": 1, "first": "2026-11-02", "last": "2026-11-02"}
+    assert "Nobody did step 1 in the counted week." in render_html_funnel(
+        _funnel([("a", 0), ("b", 0)], counted=one_week)
+    )
+
+
+def test_render_html_funnel_takes_what_get_funnel_data_returns() -> None:
+    mark_event("a", 1, now=_day(2))
+    mark_event("b", 1, now=_day(3))
+    mark_event("a", 2, now=_day(2))
+    data = get_funnel_data(
+        ["a", "b"], num_results=1, window=1, start_date="2026-11-02", now=_day(30)
+    )
+    html = render_html_funnel(data, [("Did A", "a")])
+    assert "<strong>1</strong> of 2 entrants matched all 2 steps" in html
+    assert "1 complete day · 2 Nov 2026 · window: entry day + 1 more" in html
+    assert "Did A<code>a</code>" in html
 
 
 @pytest.mark.parametrize("window", [0, 1, 3])
