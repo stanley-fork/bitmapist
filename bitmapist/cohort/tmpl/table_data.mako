@@ -262,7 +262,7 @@ from datetime import timedelta
 }
 </style>
 
-<div class="cohort_results">
+<div class="cohort_results" data-cohort-results="cohort">
 
 <%doc>
     The Visualize section stays hidden until the script below runs, so pages

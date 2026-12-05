@@ -1,5 +1,6 @@
 import json
 import random
+import re
 from datetime import UTC, date, datetime, timedelta, timezone, tzinfo
 from typing import Any
 
@@ -785,6 +786,41 @@ def test_funnel_with_a_custom_handler_step(monkeypatch: pytest.MonkeyPatch) -> N
 def test_funnel_rejects_too_few_too_many_or_repeated_steps(steps: list[str]) -> None:
     with pytest.raises(ValueError, match="step"):
         get_funnel_data(steps, now=_day(30))
+
+
+def test_render_html_form_offers_the_funnel_only_when_the_host_does() -> None:
+    selections = [("Signed up", "signup"), ("Active", "active")]
+    plain = render_html_form("/", selections1=selections)
+    assert 'class="cohort_modes"' not in plain
+    assert "funnel_window" not in plain
+    assert "Entry periods" not in plain
+
+    html = render_html_form(
+        "/",
+        selections1=selections,
+        select1="signup",
+        mode="funnel",
+        funnel=["active", "signup", "active"],
+        funnel_selections=selections,
+        funnel_window=0,
+    )
+    # Without the script, the page's mode still submits.
+    assert '<input type="hidden" name="mode" value="funnel"' in html
+    # Steps come back as submitted, the repeat too, so an error can point at it.
+    steps = html.split('name="funnel"')[1:4]
+    chosen = [
+        re.search(r'value="([^"]+)" data-group="[^"]*" selected', step).group(1)  # type: ignore[union-attr]
+        for step in steps
+    ]
+    assert chosen == ["active", "signup", "active"]
+    # Only the shown mode's events are required; the other mode's stay picked
+    # and enabled, so they submit and survive the run.
+    cohort_side = _select(html, "select1")
+    assert "required" not in cohort_side
+    assert "disabled" not in cohort_side
+    assert 'value="signup" data-group="" selected="selected"' in cohort_side
+    assert 'required="required"' in steps[0]
+    assert '<option value="0" selected="selected">Entry day only</option>' in html
 
 
 def _funnel(steps: list[tuple[str, int]], **data: Any) -> dict[str, Any]:

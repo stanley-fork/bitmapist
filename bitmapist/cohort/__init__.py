@@ -137,6 +137,10 @@ def render_html_form(
     num_of_rows: int = 12,
     start_date: str | None = None,
     include_assets: bool = True,
+    mode: Literal["cohort", "funnel"] = "cohort",
+    funnel: EventNames = None,
+    funnel_selections: Sequence[Selection] | None = None,
+    funnel_window: int = 3,
 ) -> str:
     """
     Render a HTML form that can be used to query the data in bitmapist.
@@ -166,9 +170,24 @@ def render_html_form(
         one form on a page, or when the host page already loads Tom Select, to
         avoid shipping the library more than once. The searchable dropdowns still
         initialize as long as Tom Select is available on the page.
+    :param :mode Which form to show first: `cohort` or `funnel`
+    :param :funnel The funnel's steps, in order (see `get_funnel_data`)
+    :param :funnel_selections The events a funnel step can be, like `selections1`.
+        Passing it adds the Cohort | Funnel switch. The form then also submits
+        `mode` (`cohort` or `funnel`), the funnel's steps as repeated `funnel`
+        parameters in order (blank for an empty step), and `funnel_window`.
+        Both modes' fields submit, so each keeps its events across runs.
+    :param :funnel_window The funnel's window (see `get_funnel_data`)
 
     """
     selections2 = selections2 or selections1
+    # As submitted, repeats included, so an error about step 3 finds a step 3.
+    steps = (
+        [funnel]
+        if isinstance(funnel, str)
+        else ["" if step is None else str(step) for step in funnel or []]
+    )[:FUNNEL_MAX_STEPS]
+    funnel_enabled = funnel_selections is not None
 
     return (
         get_lookup()
@@ -187,6 +206,15 @@ def render_html_form(
             num_of_rows=int(num_of_rows),
             start_date=start_date,
             include_assets=include_assets,
+            funnel_enabled=funnel_enabled,
+            mode="funnel" if funnel_enabled and mode == "funnel" else "cohort",
+            funnel_groups=_option_groups(funnel_selections or []),
+            # Always at least the minimum, so each row asks for a step.
+            funnel_steps=steps + [""] * (FUNNEL_MIN_STEPS - len(steps)),
+            funnel_min_steps=FUNNEL_MIN_STEPS,
+            funnel_max_steps=FUNNEL_MAX_STEPS,
+            funnel_window=int(funnel_window),
+            funnel_window_options=_window_options(time_group, int(funnel_window)),
             tom_select_css=_read_vendor_asset(_TOM_SELECT_CSS)
             if include_assets
             else "",
@@ -391,6 +419,18 @@ def _period_label(iso_date: str, time_group: str) -> str:
     if time_group == "months":
         return f"{day:%b %Y}"
     return f"{day.day} {day:%b %Y}"
+
+
+_WINDOWS = (0, 1, 2, 3, 4, 6, 7, 12, 14, 30)
+
+
+def _window_options(time_group: str, current: int) -> list[tuple[int, str]]:
+    """The funnel window's choices, worded in `time_group`'s unit."""
+    one, many = _UNIT_NAMES.get(time_group, _UNIT_NAMES["days"])
+    return [
+        (n, f"Entry {one} only" if n == 0 else f"+{n} {one if n == 1 else many}")
+        for n in sorted({*_WINDOWS, current})
+    ]
 
 
 def _share(part: int, whole: int | None) -> float | None:

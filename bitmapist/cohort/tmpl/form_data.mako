@@ -280,6 +280,120 @@ form.cohort_form {
     overflow-wrap: anywhere;
 }
 
+/* Only the fields of the chosen mode show; the others are also disabled, so
+   they don't submit. */
+.cohort_form[data-mode="cohort"] [data-for-mode="funnel"],
+.cohort_form[data-mode="funnel"] [data-for-mode="cohort"] {
+    display: none;
+}
+
+.cohort_form .cohort_modes {
+    display: inline-flex;
+    margin: 0 0 16px;
+    padding: 2px;
+    border-radius: 8px;
+    background: rgba(0, 0, 0, 0.05);
+}
+
+.cohort_form .cohort_modes label {
+    position: relative;
+    padding: 4px 14px;
+    border-radius: 6px;
+    color: #666;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.cohort_form .cohort_modes input {
+    position: absolute;
+    opacity: 0;
+    pointer-events: none;
+}
+
+.cohort_form .cohort_modes label:has(input:checked) {
+    background: #fff;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
+    color: #202020;
+}
+
+.cohort_form .cohort_modes label:has(input:focus-visible) {
+    outline: 2px solid #666;
+    outline-offset: 2px;
+}
+
+.cohort_form .cohort_funnel_input {
+    margin: 0 0 16px;
+    padding: 0;
+    border: 0;
+}
+
+.cohort_form .cohort_funnel_input legend {
+    padding: 0;
+    margin-bottom: 4px;
+    font-weight: 600;
+}
+
+.cohort_form .cohort_funnel_hint {
+    margin: 0 0 10px;
+    font-size: 12px;
+    color: #666;
+}
+
+.cohort_form .cohort_steps {
+    margin: 0 0 8px;
+    padding: 0;
+    list-style: none;
+}
+
+.cohort_form .cohort_step {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 8px;
+}
+
+.cohort_form .cohort_step_tools {
+    display: flex;
+    gap: 4px;
+}
+
+.cohort_form .cohort_step_tools button,
+.cohort_form .cohort_add_step {
+    height: 32px;
+    border: 1px solid #d3d3d3;
+    border-radius: 6px;
+    background: #fff;
+    color: #202020;
+    font: inherit;
+    cursor: pointer;
+}
+
+.cohort_form .cohort_step_tools button {
+    width: 32px;
+    padding: 0;
+}
+
+.cohort_form .cohort_add_step {
+    margin-left: 172px;
+    padding: 0 12px;
+}
+
+.cohort_form .cohort_step_tools button:hover:not(:disabled),
+.cohort_form .cohort_add_step:hover:not(:disabled) {
+    background: #f2efed;
+}
+
+.cohort_form .cohort_step_tools button:disabled,
+.cohort_form .cohort_add_step:disabled {
+    opacity: 0.4;
+    cursor: default;
+}
+
+/* A step is one event: without JS, a plain dropdown rather than a list box. */
+.cohort_form select.cohort-event-select.cohort-step-select {
+    height: 36px;
+}
+
 /* (0,2,2): wins over hosts' `.cohort_form input[type='submit']`. */
 form.cohort_form input[type='submit'] {
     height: 32px;
@@ -297,7 +411,7 @@ form.cohort_form input[type='submit']:hover {
 }
 </style>
 
-<form action="${ action_url | h }" method="GET" class="cohort_form">
+<form action="${ action_url | h }" method="GET" class="cohort_form" data-mode="${ mode }" autocomplete="off">
     <script>
         (function (script) {
             // Only while the browser parses this form; a host that injects the
@@ -313,16 +427,47 @@ form.cohort_form input[type='submit']:hover {
             });
         })(document.currentScript);
     </script>
-    <dl class="cohort_query">
+    %if funnel_enabled:
+    <%doc>
+        Switching only works with the script, which shows the chosen mode's
+        fields. Until it runs, the radios are inert and this field submits the
+        mode the page was rendered in.
+    </%doc>
+    <input type="hidden" name="mode" value="${ mode }" class="cohort_mode_fallback" />
+    <div class="cohort_modes" role="radiogroup" aria-label="Analysis">
+        <label><input type="radio" value="cohort" disabled="disabled" ${ 'checked="checked"' if mode == 'cohort' else '' } />Cohort</label>
+        <label><input type="radio" value="funnel" disabled="disabled" ${ 'checked="checked"' if mode == 'funnel' else '' } />Funnel</label>
+    </div>
+    %endif
+
+    <%doc>
+        Both modes' fields submit, so switching back after a run finds the other
+        mode's events still there; only the shown mode's are required.
+    </%doc>
+    <dl class="cohort_query" data-for-mode="cohort">
         <dd>
             <label class="cohort_lead" for="${ form_id }-select1">Show me people who</label>
-            ${ render_options('select1', selections1, selected1, form_id) }
+            ${ render_options('select1', selections1, selected1, form_id, mode == 'cohort') }
         </dd>
         <dd>
             <label class="cohort_lead" for="${ form_id }-select2">and then came back to</label>
-            ${ render_options('select2', selections2, selected2, form_id) }
+            ${ render_options('select2', selections2, selected2, form_id, mode == 'cohort') }
         </dd>
     </dl>
+
+    %if funnel_enabled:
+    <fieldset class="cohort_funnel_input" data-for-mode="funnel" data-min-steps="${ funnel_min_steps }" data-max-steps="${ funnel_max_steps }" data-step-id="${ form_id }-step-">
+        <legend>Funnel steps</legend>
+        <p class="cohort_funnel_hint">People enter with step 1. Each later step also counts them only if they did it in the window, in any order.</p>
+        <ol class="cohort_steps">
+            %for k, step in enumerate(funnel_steps):
+            ${ render_step(k, step, funnel_groups, form_id, mode == 'funnel') }
+            %endfor
+        </ol>
+        <button type="button" class="cohort_add_step" disabled="disabled">+ Add step</button>
+        <template class="cohort_step_template">${ render_step(None, '', funnel_groups, form_id, True) }</template>
+    </fieldset>
+    %endif
 
     <dl class="cohort_settings">
         <dd>
@@ -336,7 +481,7 @@ form.cohort_form input[type='submit']:hover {
             </label>
         </dd>
 
-        <dd>
+        <dd data-for-mode="cohort">
             <label>Show as
                 <select name="as_percent">
                     <option value="1" ${ 'selected="selected"' if as_percent else '' }>Percent</option>
@@ -346,7 +491,12 @@ form.cohort_form input[type='submit']:hover {
         </dd>
 
         <dd>
-            <label>Cohorts to show
+            <label>
+                %if funnel_enabled:
+                <span data-for-mode="cohort">Cohorts to show</span><span data-for-mode="funnel">Entry periods</span>
+                %else:
+                Cohorts to show
+                %endif
                 <select name="num_results">
                     <option value="7" ${ 'selected="selected"' if num_results == 7 else '' }>7</option>
                     <option value="28" ${ 'selected="selected"' if num_results == 28 else '' }>28</option>
@@ -358,21 +508,34 @@ form.cohort_form input[type='submit']:hover {
                     <option value="4" ${ 'selected="selected"' if num_results == 4 else '' }>4</option>
                     <option value="52" ${ 'selected="selected"' if num_results == 52 else '' }>52</option>
                     <option value="104" ${ 'selected="selected"' if num_results == 104 else '' }>104</option>
+                    %if num_results not in (7, 28, 31, 12, 24, 4, 52, 104):
+                    <option value="${ num_results }" selected="selected">${ num_results }</option>
+                    %endif
                 </select>
             </label>
         </dd>
 
-        <dd>
+        <dd data-for-mode="cohort">
             <label>Follow-up periods
                 <select name="num_of_rows">
-                    <option value="3" ${ 'selected="selected"' if num_of_rows == 3 else '' }>3</option>
-                    <option value="6" ${ 'selected="selected"' if num_of_rows == 6 else '' }>6</option>
-                    <option value="12" ${ 'selected="selected"' if num_of_rows == 12 else '' }>12</option>
-                    <option value="24" ${ 'selected="selected"' if num_of_rows == 24 else '' }>24</option>
-                    <option value="48" ${ 'selected="selected"' if num_of_rows == 48 else '' }>48</option>
+                    %for value in sorted({3, 6, 12, 24, 48, num_of_rows}):
+                    <option value="${ value }" ${ 'selected="selected"' if num_of_rows == value else '' }>${ value }</option>
+                    %endfor
                 </select>
             </label>
         </dd>
+
+        %if funnel_enabled:
+        <dd data-for-mode="funnel">
+            <label>Window
+                <select name="funnel_window" class="cohort_window">
+                    %for value, text in funnel_window_options:
+                    <option value="${ value }" ${ 'selected="selected"' if funnel_window == value else '' }>${ text }</option>
+                    %endfor
+                </select>
+            </label>
+        </dd>
+        %endif
 
         <dd>
             <label>Start date
@@ -404,81 +567,392 @@ form.cohort_form input[type='submit']:hover {
             form.classList.remove('cohort_pending');
         });
     }
-    if (typeof TomSelect === 'undefined') {
-        // Library failed to load for some reason; leave the native <select>s
-        // in place rather than throwing.
-        console.warn('Tom Select unavailable; cohort event dropdowns not enhanced.');
-        ready();
-        return;
+
+    function each(nodes, fn) {
+        Array.prototype.forEach.call(nodes, fn);
     }
-    // A select Tom Select can't take over must still be usable natively.
-    try {
-        document.querySelectorAll('.cohort_form select.cohort-event-select').forEach(function (el) {
-            // The form fragment may be rendered more than once on a page, so
-            // this initializer can run again over selects that are already
-            // enhanced. Tom Select throws if re-initialized, so skip those.
-            // (Only <select>s: Tom Select copies their class onto its wrapper.)
-            if (el.tomselect) {
-                return;
+
+    // Rank events by their own label and key first. A section name only
+    // matches from the start of one of its words ("bill" finds Billing; "ai"
+    // doesn't find everything in "Lifecycle emails"), and those events rank
+    // below direct matches.
+    function score(query) {
+        var direct = this.sifter.getScoreFunction(
+            query, Object.assign(this.getSearchOptions(), {fields: ['text', 'value']}));
+        var words = query.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+        return function (item) {
+            var score = direct(item);
+            if (score || !words.length) {
+                return score;
             }
-            new TomSelect(el, {
-                maxOptions: null,           // never truncate the filtered list
-                maxItems: null,             // AND as many events as needed
-                hideSelected: true,
-                closeAfterSelect: true,
-                lockOptgroupOrder: true,    // groups stay in the caller's order while searching
-                searchField: ['text', 'value', 'group'],
-                // Rank events by their own label and key first. A section name
-                // only matches from the start of one of its words ("bill" finds
-                // Billing; "ai" doesn't find everything in "Lifecycle emails"),
-                // and those events rank below direct matches.
-                score: function (query) {
-                    var direct = this.sifter.getScoreFunction(
-                        query, Object.assign(this.getSearchOptions(), {fields: ['text', 'value']}));
-                    var words = query.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
-                    return function (item) {
-                        var score = direct(item);
-                        if (score || !words.length) {
-                            return score;
-                        }
-                        var own = ((item.text || '') + ' ' + (item.value || '')).toLowerCase();
-                        var section = (item.group || '').toLowerCase().split(/[^\p{L}\p{N}]+/u);
-                        return words.every(function (word) {
-                            return own.indexOf(word) !== -1 || section.some(function (part) {
-                                return part.indexOf(word) === 0;
-                            });
-                        }) ? 0.001 : 0;
-                    };
-                },
-                // A host's own Tom Select build may not include this plugin.
-                plugins: TomSelect.plugins && TomSelect.plugins.remove_button
-                    ? {remove_button: {title: 'Remove'}}
-                    : {},
-                render: {
-                    option: function (data, escape) {
-                        return '<div class="cohort_option"><span>' + escape(data.text) +
-                            '</span><code>' + escape(data.value) + '</code></div>';
-                    },
-                    item: function (data, escape) {
-                        return '<div title="' + escape(data.value) + '">' + escape(data.text) + '</div>';
-                    },
-                    optgroup_header: function (data, escape) {
-                        if (!data.label) {
-                            return '<div class="optgroup-header cohort_divider"></div>';
-                        }
-                        return '<div class="optgroup-header">' + escape(data.label) + '</div>';
-                    }
+            var own = ((item.text || '') + ' ' + (item.value || '')).toLowerCase();
+            var section = (item.group || '').toLowerCase().split(/[^\p{L}\p{N}]+/u);
+            return words.every(function (word) {
+                return own.indexOf(word) !== -1 || section.some(function (part) {
+                    return part.indexOf(word) === 0;
+                });
+            }) ? 0.001 : 0;
+        };
+    }
+
+    var render = {
+        option: function (data, escape) {
+            // An event another funnel step already uses says which step.
+            var note = data.usedIn ? 'Used in step ' + data.usedIn : data.value;
+            return '<div class="cohort_option"><span>' + escape(data.text) +
+                '</span><code>' + escape(String(note)) + '</code></div>';
+        },
+        item: function (data, escape) {
+            return '<div title="' + escape(data.value) + '">' + escape(data.text) + '</div>';
+        },
+        optgroup_header: function (data, escape) {
+            if (!data.label) {
+                return '<div class="optgroup-header cohort_divider"></div>';
+            }
+            return '<div class="optgroup-header">' + escape(data.label) + '</div>';
+        }
+    };
+
+    function enhance(el) {
+        // The form fragment may be rendered more than once on a page, so this
+        // can run again over selects that are already enhanced. Tom Select
+        // throws if re-initialized, so skip those. (Only <select>s: Tom Select
+        // copies their class onto its wrapper.)
+        if (typeof TomSelect === 'undefined' || el.tomselect) {
+            return;
+        }
+        var options = {
+            maxOptions: null,           // never truncate the filtered list
+            closeAfterSelect: true,
+            lockOptgroupOrder: true,    // groups stay in the caller's order while searching
+            searchField: ['text', 'value', 'group'],
+            score: score,
+            render: render
+        };
+        if (el.multiple) {
+            options.maxItems = null;    // AND as many events as needed
+            options.hideSelected = true;
+            // A host's own Tom Select build may not include this plugin.
+            options.plugins = TomSelect.plugins && TomSelect.plugins.remove_button
+                ? {remove_button: {title: 'Remove'}}
+                : {};
+        } else {
+            options.maxItems = 1;       // a funnel step is one event
+        }
+        // One picker that fails stays a native <select>; the rest still work.
+        try {
+            new TomSelect(el, options);
+        } catch (error) {
+            console.warn('Cohort event picker not enhanced:', error);
+            // The constructor sets el.tomselect before it can fail; drop the
+            // half-built instance so the rest of the script uses the <select>.
+            if (el.tomselect) {
+                try {
+                    el.tomselect.destroy();
+                } catch (ignored) {
+                    // Too broken to tear down; forgetting it is enough.
+                }
+                delete el.tomselect;
+            }
+        }
+    }
+
+    function picked(select) {
+        return Array.prototype.filter.call(select.options, function (option) {
+            return option.selected && option.value;
+        }).map(function (option) {
+            return option.value;
+        });
+    }
+
+    function pick(select, values) {
+        if (select.tomselect) {
+            select.tomselect.setValue(select.multiple ? values : values[0], true);
+            return;
+        }
+        each(select.options, function (option) {
+            option.selected = values.indexOf(option.value) !== -1;
+        });
+    }
+
+    // A funnel step can't repeat another's event: grey out each event the
+    // other steps use, and say which step has it.
+    function markUsed(list) {
+        var selects = Array.prototype.slice.call(list.querySelectorAll('select[name="funnel"]'));
+        var usedIn = Object.create(null);  // event names may be "constructor"
+        selects.forEach(function (select, i) {
+            if (select.value && !usedIn[select.value]) {
+                usedIn[select.value] = i + 1;
+            }
+        });
+        selects.forEach(function (select, i) {
+            var ts = select.tomselect;
+            each(select.options, function (option) {
+                if (!option.value) {
+                    return;
+                }
+                var step = usedIn[option.value];
+                var used = Boolean(step) && step !== i + 1 && option.value !== select.value;
+                option.disabled = used;
+                var data = ts && ts.options[option.value];
+                if (data && (Boolean(data.disabled) !== used || data.usedIn !== (used ? step : undefined))) {
+                    var next = Object.assign({}, data, {disabled: used, usedIn: used ? step : undefined});
+                    // The cached node would come back unchanged if the option
+                    // isn't in the open dropdown right now.
+                    delete next.$div;
+                    ts.updateOption(option.value, next);
                 }
             });
         });
+    }
+
+    // Fill the mode being switched to from the other one, but only when it's
+    // empty, and only with what carries over exactly: a funnel step is one
+    // event, so a cohort side with several ANDed events isn't copied.
+    function carryOver(form, mode) {
+        var side1 = form.querySelector('select[name="select1"]');
+        var side2 = form.querySelector('select[name="select2"]');
+        var list = form.querySelector('.cohort_steps');
+        if (!side1 || !side2 || !list) {
+            return;
+        }
+        var steps = Array.prototype.slice.call(list.querySelectorAll('select[name="funnel"]'));
+        var chosen = steps.map(function (step) {
+            return step.value;
+        });
+        var first = picked(side1);
+        var second = picked(side2);
+        if (mode === 'funnel' && !chosen.some(Boolean)) {
+            // Step 1 is where people enter: without it, copy nothing.
+            if (first.length !== 1) {
+                return;
+            }
+            pick(steps[0], first);
+            if (second.length === 1 && second[0] !== first[0]) {
+                pick(steps[1], second);
+            }
+            markUsed(list);
+        } else if (mode === 'cohort' && !first.length && !second.length) {
+            // Who did step 1, and when they came back to the funnel's goal:
+            // the first and last rows themselves, not the nearest filled ones.
+            var entry = chosen[0];
+            var goal = chosen[chosen.length - 1];
+            if (entry && goal && chosen.length > 1) {
+                pick(side1, [entry]);
+                pick(side2, [goal]);
+            }
+        }
+    }
+
+    // Show only the chosen mode's fields, and require only theirs. Both
+    // modes' fields submit, so each keeps its events across runs.
+    function setMode(form, mode, switched, showResults) {
+        if (switched) {
+            carryOver(form, mode);
+        }
+        form.setAttribute('data-mode', mode);
+        each(form.querySelectorAll('[data-for-mode]'), function (section) {
+            var on = section.getAttribute('data-for-mode') === mode;
+            each(section.querySelectorAll('select.cohort-event-select'), function (el) {
+                el.required = on;
+                if (el.tomselect) {
+                    el.tomselect.isRequired = on;
+                    el.tomselect.refreshState();
+                }
+            });
+        });
+        // Results on the page answer the query that ran; another mode's would
+        // sit under a form that doesn't match them. On load they already
+        // match, and with several forms on a page which results go with which
+        // isn't known, so only a switch or reset on a page's one form hides any.
+        if ((switched || showResults) && document.querySelectorAll('.cohort_form').length === 1) {
+            each(document.querySelectorAll('[data-cohort-results]'), function (results) {
+                results.style.display = results.getAttribute('data-cohort-results') === mode ? '' : 'none';
+            });
+        }
+    }
+
+    var UNITS = {days: ['day', 'days'], weeks: ['week', 'weeks'], months: ['month', 'months'], years: ['year', 'years']};
+
+    function relabelWindow(select, timeGroup) {
+        var unit = UNITS[timeGroup] || UNITS.days;
+        each(select.options, function (option) {
+            var n = Number(option.value);
+            option.textContent = n === 0 ? 'Entry ' + unit[0] + ' only' : '+' + n + ' ' + unit[n === 1 ? 0 : 1];
+        });
+    }
+
+    // Bring the shown mode, pickers and step marks in line with the controls,
+    // e.g. after a reset or a page restored from the back/forward cache.
+    function sync(form, restored) {
+        var checked = form.querySelector('.cohort_modes input:checked');
+        if (checked) {
+            setMode(form, checked.value, false, restored);
+        }
+        var timeGroup = form.querySelector('select[name="time_group"]');
+        var windowSelect = form.querySelector('select.cohort_window');
+        if (timeGroup && windowSelect) {
+            relabelWindow(windowSelect, timeGroup.value);
+        }
+        if (restored) {
+            each(form.querySelectorAll('select.cohort-event-select'), function (el) {
+                if (el.tomselect) {
+                    el.tomselect.sync();
+                }
+            });
+        }
+        var list = form.querySelector('.cohort_steps');
+        if (list) {
+            markUsed(list);
+        }
+    }
+
+    function setupSteps(form, fieldset) {
+        var list = fieldset.querySelector('.cohort_steps');
+        var add = fieldset.querySelector('.cohort_add_step');
+        var template = fieldset.querySelector('.cohort_step_template');
+        var min = Number(fieldset.getAttribute('data-min-steps'));
+        var max = Number(fieldset.getAttribute('data-max-steps'));
+        var made = list.children.length;
+
+        function renumber() {
+            var items = Array.prototype.slice.call(list.children);
+            items.forEach(function (item, i) {
+                var n = i + 1;
+                var buttons = item.querySelectorAll('button[data-step]');
+                item.querySelector('label').textContent = 'Step ' + n + (i ? '' : ' (entry)');
+                buttons[0].disabled = i === 0;
+                buttons[0].setAttribute('aria-label', 'Move step ' + n + ' up');
+                buttons[1].disabled = i === items.length - 1;
+                buttons[1].setAttribute('aria-label', 'Move step ' + n + ' down');
+                buttons[2].disabled = items.length <= min;
+                buttons[2].setAttribute('aria-label', 'Remove step ' + n);
+            });
+            add.disabled = items.length >= max;
+            markUsed(list);
+        }
+
+        list.addEventListener('change', function () {
+            markUsed(list);
+        });
+
+        list.addEventListener('click', function (event) {
+            var button = event.target.closest('button[data-step]');
+            if (!button || !list.contains(button)) {
+                return;
+            }
+            var item = button.closest('.cohort_step');
+            var action = button.getAttribute('data-step');
+            if (action === 'up' && item.previousElementSibling) {
+                list.insertBefore(item, item.previousElementSibling);
+            } else if (action === 'down' && item.nextElementSibling) {
+                list.insertBefore(item.nextElementSibling, item);
+            } else if (action === 'remove' && list.children.length > min) {
+                var select = item.querySelector('select');
+                if (select.tomselect) {
+                    select.tomselect.destroy();
+                }
+                item.remove();
+            }
+            renumber();
+            // Moving a step keeps focus on the button, unless it can't move further.
+            if (action !== 'remove' && !button.disabled) {
+                button.focus();
+            }
+        });
+
+        add.addEventListener('click', function () {
+            if (list.children.length >= max) {
+                return;
+            }
+            var item = template.content.firstElementChild.cloneNode(true);
+            var select = item.querySelector('select');
+            made += 1;
+            select.id = fieldset.getAttribute('data-step-id') + made;
+            item.querySelector('label').htmlFor = select.id;
+            list.appendChild(item);
+            enhance(select);
+            renumber();
+            if (select.tomselect) {
+                select.tomselect.focus();
+            } else {
+                select.focus();
+            }
+        });
+
+        renumber();
+    }
+
+    function wire(form) {
+        form.setAttribute('data-wired', '');
+        var radios = form.querySelectorAll('.cohort_modes input[type="radio"]');
+        if (radios.length) {
+            // The radios take over from the field that submits the page's mode.
+            var fallback = form.querySelector('.cohort_mode_fallback');
+            if (fallback) {
+                fallback.remove();
+            }
+            each(radios, function (radio) {
+                radio.name = 'mode';
+                radio.disabled = false;
+                radio.addEventListener('change', function () {
+                    if (radio.checked) {
+                        setMode(form, radio.value, true);
+                    }
+                });
+            });
+        }
+        var fieldset = form.querySelector('.cohort_funnel_input');
+        if (fieldset) {
+            setupSteps(form, fieldset);
+        }
+        var timeGroup = form.querySelector('select[name="time_group"]');
+        var windowSelect = form.querySelector('select.cohort_window');
+        if (timeGroup && windowSelect) {
+            timeGroup.addEventListener('change', function () {
+                relabelWindow(windowSelect, timeGroup.value);
+            });
+        }
+        form.addEventListener('reset', function () {
+            // Reset changes the controls after this event.
+            setTimeout(function () {
+                sync(form, true);
+            }, 0);
+        });
+    }
+
+    // Wire the forms first, so the switch and steps work even if a picker fails.
+    var forms = Array.prototype.slice.call(document.querySelectorAll('.cohort_form:not([data-wired])'));
+    forms.forEach(wire);
+    try {
+        each(document.querySelectorAll('.cohort_form select.cohort-event-select'), enhance);
+        if (typeof TomSelect === 'undefined') {
+            // Library failed to load for some reason; leave the native <select>s
+            // in place rather than throwing.
+            console.warn('Tom Select unavailable; cohort event dropdowns not enhanced.');
+        }
     } finally {
         ready();
+    }
+    forms.forEach(function (form) {
+        sync(form, false);
+    });
+    // One listener for the page, however many form fragments it has.
+    if (!window.cohortFormsPageshow) {
+        window.cohortFormsPageshow = true;
+        window.addEventListener('pageshow', function (event) {
+            if (event.persisted) {
+                each(document.querySelectorAll('.cohort_form[data-wired]'), function (form) {
+                    sync(form, true);
+                });
+            }
+        });
     }
 })();
 </script>
 
-<%def name="render_options(select_name, groups, selected, form_id)">
-    <select name="${ select_name }" id="${ form_id }-${ select_name }" class="cohort-event-select" multiple="multiple" required="required" data-placeholder="Add an event&hellip;">
+<%def name="render_options(select_name, groups, selected, form_id, required=True)">
+    <select name="${ select_name }" id="${ form_id }-${ select_name }" class="cohort-event-select" multiple="multiple" ${ 'required="required"' if required else '' } data-placeholder="Add an event&hellip;">
         %for title, section, options in groups:
             %if title is None:
                 ${ render_option_tags(options, selected, section) }
@@ -489,6 +963,38 @@ form.cohort_form input[type='submit']:hover {
             %endif
         %endfor
     </select>
+</%def>
+
+<%def name="render_step(index, step, groups, form_id, required)">
+    <%
+        # The template row (index None) is numbered and given an id by the script.
+        number = '' if index is None else index + 1
+        step_id = '' if index is None else '%s-step-%d' % (form_id, number)
+    %>
+    <li class="cohort_step">
+        <label class="cohort_lead" ${ 'for="%s"' % step_id if step_id else '' | n }>Step ${ number }${ ' (entry)' if index == 0 else '' }</label>
+        <select name="funnel" ${ 'id="%s"' % step_id if step_id else '' | n } class="cohort-event-select cohort-step-select" ${ 'required="required"' if required else '' } data-placeholder="Choose an event&hellip;">
+            <option value=""></option>
+            %if step and step not in {value for _title, _section, options in groups for _label, value in options}:
+            <option value="${ step | h }" selected="selected">${ step | h } (not available)</option>
+            %endif
+            %for title, section, options in groups:
+                %if title is None:
+                    ${ render_option_tags(options, {step}, section) }
+                %else:
+                    <optgroup label="${ title | h }">
+                        ${ render_option_tags(options, {step}, section) }
+                    </optgroup>
+                %endif
+            %endfor
+        </select>
+        <span class="cohort_step_tools">
+            <%doc>Disabled until the script wires them and enables the moves that apply.</%doc>
+            <button type="button" data-step="up" aria-label="Move step ${ number } up" disabled="disabled">&uarr;</button>
+            <button type="button" data-step="down" aria-label="Move step ${ number } down" disabled="disabled">&darr;</button>
+            <button type="button" data-step="remove" aria-label="Remove step ${ number }" disabled="disabled">&times;</button>
+        </span>
+    </li>
 </%def>
 
 <%def name="render_option_tags(options, selected, group)">
