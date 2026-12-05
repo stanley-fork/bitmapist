@@ -147,11 +147,11 @@ def share(value):
     color: #666;
 }
 </style>
-<section class="cohort_funnel" aria-label="Any-order funnel" data-cohort-results="funnel">
-    <h3>Any-order funnel</h3>
+<section class="cohort_funnel" aria-label="Funnel (any order)" data-cohort-results="funnel">
+    <h3>Funnel (any order)</h3>
     %if empty is None:
     <p class="cohort_funnel_headline">
-        <strong>${ count(matched) }</strong> of ${ count(entrants) } entrants matched all ${ len(rows) } steps
+        <strong>${ count(matched) }</strong> of ${ count(entrants) } ${ 'entrant' if entrants == 1 else 'entrants' } did ${ 'both steps' if len(rows) == 2 else 'all %d steps' % len(rows) }
         <strong>(${ share(overall) | h })</strong>
     </p>
     %endif
@@ -173,7 +173,7 @@ def share(value):
                 %if steps_between:
                 <th scope="col" class="cohort_funnel_num">% of previous</th>
                 %endif
-                <th scope="col" class="cohort_funnel_num">Lost</th>
+                <th scope="col" class="cohort_funnel_num">Drop-off</th>
             </tr>
         </thead>
         <tbody>

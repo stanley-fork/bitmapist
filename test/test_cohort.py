@@ -963,10 +963,18 @@ def test_funnel_keeps_few_scratch_keys_and_expires_them(
 
 
 @pytest.mark.parametrize(
-    "steps", [["a"], ["a", "a"], ["a", ""], [f"e{i}" for i in range(9)]]
+    ("steps", "error"),
+    [
+        (["a"], "A funnel needs 2 to 8 steps, not 1."),
+        ([f"e{i}" for i in range(9)], "A funnel needs 2 to 8 steps, not 9."),
+        (["a", ""], "Choose an event for step 2."),
+        (["a", "b", "a"], "Steps 1 and 3 both use a. Each step needs its own event."),
+    ],
 )
-def test_funnel_rejects_too_few_too_many_or_repeated_steps(steps: list[str]) -> None:
-    with pytest.raises(ValueError, match="step"):
+def test_funnel_rejects_too_few_too_many_or_repeated_steps(
+    steps: list[str], error: str
+) -> None:
+    with pytest.raises(ValueError, match=re.escape(error)):
         get_funnel_data(steps, now=_day(30))
 
 
@@ -1016,6 +1024,7 @@ def test_render_html_form_offers_the_funnel_only_when_the_host_does() -> None:
     assert 'value="signup" data-group="" selected="selected"' in cohort_side
     assert 'required="required"' in steps[0]
     assert '<option value="0" selected="selected">Entry day only</option>' in html
+    assert ">Entry day + 3 more</option>" in html
 
 
 def test_render_html_form_shows_back_a_step_it_doesnt_offer() -> None:
@@ -1035,7 +1044,7 @@ def test_render_html_form_shows_back_a_step_it_doesnt_offer() -> None:
         "gone&lt;b&gt; (not available)"
     ) in step
     # A window that isn't a preset comes back, in the unit of the periods.
-    assert '<option value="5" selected="selected">+5 weeks</option>' in html
+    assert '<option value="5" selected="selected">Entry week + 5 more</option>' in html
 
 
 def _funnel(steps: list[tuple[str, int]], **data: Any) -> dict[str, Any]:
@@ -1056,21 +1065,35 @@ def test_render_html_funnel_shows_a_row_per_step() -> None:
     )
     assert "Signed &lt;up&gt;<code>signup</code>" in html
     assert "<code>pro</code>" in html  # an event without a label shows its name
-    assert "<strong>3</strong> of 2,000 entrants matched all 3 steps" in html
+    assert "<strong>3</strong> of 2,000 entrants did all 3 steps" in html
     assert "(0.15%)" in html
     assert ">−500<" in html
     assert "% of previous" in html
     assert (
-        "8 complete weeks · 14 Sep 2026 – 2 Nov 2026 · window: entry week + 3 more"
-        " · 4 newer weeks left out, their windows are still open"
+        "8 entry weeks · 14 Sep 2026 – 2 Nov 2026 · window: entry week + 3 more"
+        " · 4 newer weeks left out (windows still open)"
     ) in html
     assert (
-        "every step down to that row in the entry week or the 3 weeks after it" in html
-    )
-    assert "The order of the steps isn&#39;t checked." in html
+        "Each row counts unique people who did step 1 in an entry week and every"
+        " step up to that row in that week or the next 3, in any order."
+    ) in html
 
     two_steps = render_html_funnel(_funnel([("signup", 2000), ("task", 1500)]))
     assert "% of previous" not in two_steps  # the same as % of entrants
+
+
+def test_render_html_funnel_words_one_entrant_and_one_left_out_period() -> None:
+    html = render_html_funnel(
+        _funnel(
+            [("a", 1), ("b", 1)],
+            window=0,
+            periods=9,
+            counted={"count": 8, "first": "2026-09-14", "last": "2026-11-02"},
+        )
+    )
+    assert "<strong>1</strong> of 1 entrant did both steps" in html
+    assert "1 newer week left out (window still open)" in html
+    assert "every step up to that row in that same week, in any order." in html
 
 
 def test_render_html_funnel_never_rounds_a_share_to_all_or_nothing() -> None:
@@ -1087,18 +1110,19 @@ def test_render_html_funnel_explains_an_empty_funnel() -> None:
     no_windows = _funnel(
         [("a", 0), ("b", 0)], counted={"count": 0, "first": None, "last": None}
     )
-    assert "Pick an earlier start date or a shorter window." in render_html_funnel(
-        no_windows
-    )
+    assert (
+        "No window in this range has closed yet. Pick an earlier start date or a"
+        " shorter window."
+    ) in render_html_funnel(no_windows)
     # There's no shorter window than the entry period alone.
-    assert "Pick an earlier start date." in render_html_funnel(
-        {**no_windows, "window": 0}
-    )
-    assert "Nobody did step 1 in the counted weeks." in render_html_funnel(
+    assert (
+        "No entry week in this range has ended yet. Pick an earlier start date."
+    ) in render_html_funnel({**no_windows, "window": 0})
+    assert "Nobody did step 1 in these entry weeks." in render_html_funnel(
         _funnel([("a", 0), ("b", 0)])
     )
     one_week = {"count": 1, "first": "2026-11-02", "last": "2026-11-02"}
-    assert "Nobody did step 1 in the counted week." in render_html_funnel(
+    assert "Nobody did step 1 in this entry week." in render_html_funnel(
         _funnel([("a", 0), ("b", 0)], counted=one_week)
     )
 
@@ -1111,8 +1135,9 @@ def test_render_html_funnel_takes_what_get_funnel_data_returns() -> None:
         ["a", "b"], num_results=1, window=1, start_date="2026-11-02", now=_day(30)
     )
     html = render_html_funnel(data, [("Did A", "a")])
-    assert "<strong>1</strong> of 2 entrants matched all 2 steps" in html
-    assert "1 complete day · 2 Nov 2026 · window: entry day + 1 more" in html
+    assert "<strong>1</strong> of 2 entrants did both steps" in html
+    assert "1 entry day · 2 Nov 2026 · window: entry day + 1 more" in html
+    assert "in that day or the next, in any order." in html
     assert "Did A<code>a</code>" in html
 
 

@@ -337,6 +337,37 @@ uv run python examples/cohort_demo.py
 
 It seeds ~200 days of synthetic events into a throwaway Redis and serves the form and results at http://127.0.0.1:8099/.
 
+### Funnels
+
+`get_funnel_data` counts an any-order funnel. People enter by doing step 1 in an entry period, and reach each later step by doing it and every step before it within the window: the entry period plus `window` periods after it.
+
+```python
+from bitmapist import cohort
+
+funnel_selections = [
+    ("Signed up", "user:signup"),
+    ("Added a task", "task:added"),
+    ("Upgraded to Pro", "billing:upgraded:pro"),
+]
+funnel_data = cohort.get_funnel_data(
+    ["user:signup", "task:added", "billing:upgraded:pro"],
+    time_group="weeks",
+    num_results=12,  # entry periods
+    window=3,  # the entry week + 3 more
+)
+# The same selections label the steps.
+html_funnel = cohort.render_html_funnel(funnel_data, funnel_selections)
+```
+
+- A funnel has 2 to 8 distinct steps. Bitmaps record whether someone did an event in a period, not when, so step order isn't checked.
+- Each person counts once per step, even if they enter in several periods.
+- Only entry periods whose window has ended are counted, so drop-off never comes from a window that's still open. If none has ended, the counts are zero and `render_html_funnel` says why.
+- Bad input raises `ValueError`: fewer than 2 or more than 8 steps, a blank or repeated step, a future start date, `num_results` below 1, a negative `window`, or a range past the calendar. The messages are written for users; escape them before putting them in HTML, since they can include event names.
+
+Pass `funnel_selections` to `render_html_form` to add a Cohort | Funnel switch. In both modes the form then also submits `mode` (`cohort` or `funnel`), a repeated `funnel` parameter (the steps in order, blank for an empty step) and `funnel_window`. When `mode` is `funnel`, call `get_funnel_data` with the `funnel` list as the steps, `funnel_window` as `window`, and the form's `time_group`, `num_results` and `start_date`. Read `funnel` as a list with blanks kept, and pass `mode`, `funnel` and `funnel_window` (default 3) back to `render_html_form` with the other fields, so the form shows what was run.
+
+![bitmapist funnel form and results](https://raw.githubusercontent.com/todoist/bitmapist/main/static/funnel_screenshot.png "bitmapist funnel screenshot")
+
 ### Upgrading to 4.0
 
 - Python 3.11 or newer.
