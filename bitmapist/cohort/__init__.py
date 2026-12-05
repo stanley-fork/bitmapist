@@ -280,6 +280,124 @@ def render_html_data(
     )
 
 
+_UNIT_NAMES = {
+    "days": ("day", "days"),
+    "weeks": ("week", "weeks"),
+    "months": ("month", "months"),
+    "years": ("year", "years"),
+}
+
+
+def render_html_funnel(
+    funnel_data: dict[str, Any], selections: Sequence[Selection] | None = None
+) -> str:
+    """
+    Render a funnel from `get_funnel_data` as HTML: a row per step, with how
+    many people match it and every step before it.
+
+    :param :funnel_data What `get_funnel_data` returned
+    :param :selections The selections the steps were picked from, to label them
+    """
+    labels = {
+        event: label
+        for _title, _section, options in _option_groups(selections or [])
+        for label, event in options
+    }
+    one, many = _UNIT_NAMES[funnel_data["time_group"]]
+    window = funnel_data["window"]
+    counted = funnel_data["counted"]
+    steps = funnel_data["steps"]
+    entrants = steps[0]["count"]
+
+    rows = []
+    for k, step in enumerate(steps):
+        previous = steps[k - 1]["count"] if k else None
+        rows.append(
+            {
+                "event": step["event"],
+                "label": labels.get(step["event"], step["event"]),
+                "count": step["count"],
+                "of_entrants": _share(step["count"], entrants),
+                "of_previous": None
+                if previous is None
+                else _share(step["count"], previous),
+                "lost": None if previous is None else previous - step["count"],
+            }
+        )
+
+    if window == 0:
+        within = f"in the entry {one} itself"
+        window_text = f"entry {one} only"
+    else:
+        within = f"in the entry {one} or the {window} after it"
+        if window == 1:
+            within = f"in the entry {one} or the next"
+        window_text = f"entry {one} + {window} more"
+    left_out = funnel_data["periods"] - counted["count"]
+    scope = None
+    if counted["count"]:
+        first, last = (
+            _period_label(counted[end], funnel_data["time_group"])
+            for end in ("first", "last")
+        )
+        scope = " · ".join(
+            filter(
+                None,
+                [
+                    f"{counted['count']} complete {one if counted['count'] == 1 else many}",
+                    first if first == last else f"{first} – {last}",
+                    f"window: {window_text}",
+                    left_out
+                    and f"{left_out} newer {one if left_out == 1 else many} left out,"
+                    f" {'its window is' if left_out == 1 else 'their windows are'} still open",
+                ],
+            )
+        )
+
+    if not counted["count"]:
+        empty = (
+            f"No entry {one} in this range has a closed window yet. Pick an earlier"
+            " start date or a shorter window."
+        )
+    elif not entrants:
+        empty = f"Nobody did step 1 in the counted {many}."
+    else:
+        empty = None
+
+    return (
+        get_lookup()
+        .get_template("funnel_data.mako")
+        .render(
+            rows=rows,
+            entrants=entrants,
+            matched=steps[-1]["count"],
+            overall=_share(steps[-1]["count"], entrants),
+            scope=scope,
+            rule=(
+                f"Each row counts people who did step 1 in an entry {one}, and every"
+                f" step down to that row {within}. The order of the steps isn't"
+                " checked."
+            ),
+            empty=empty,
+        )
+    )
+
+
+def _period_label(iso_date: str, time_group: str) -> str:
+    """How an entry period reads in the funnel's coverage line."""
+    day = datetime.strptime(iso_date, "%Y-%m-%d")
+    if time_group == "years":
+        return f"{day:%Y}"
+    if time_group == "months":
+        return f"{day:%b %Y}"
+    return f"{day.day} {day:%b %Y}"
+
+
+def _share(part: int, whole: int | None) -> float | None:
+    """`part` as a percentage of `whole`, or None when there's nothing to divide."""
+    return 100 * part / whole if whole else None
+
+
 def _script_json(data: Any) -> str:
     """JSON safe inside <script type="application/json">: nothing can close the tag."""
     return json.dumps(data, separators=(",", ":")).replace("<", "\\u003c")
@@ -983,4 +1101,5 @@ __all__ = [
     "get_funnel_data",
     "render_html_data",
     "render_html_form",
+    "render_html_funnel",
 ]

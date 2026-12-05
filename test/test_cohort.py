@@ -19,6 +19,7 @@ from bitmapist.cohort import (
     render_csv_data,
     render_html_data,
     render_html_form,
+    render_html_funnel,
 )
 
 
@@ -784,6 +785,46 @@ def test_funnel_with_a_custom_handler_step(monkeypatch: pytest.MonkeyPatch) -> N
 def test_funnel_rejects_too_few_too_many_or_repeated_steps(steps: list[str]) -> None:
     with pytest.raises(ValueError, match="step"):
         get_funnel_data(steps, now=_day(30))
+
+
+def _funnel(steps: list[tuple[str, int]], **data: Any) -> dict[str, Any]:
+    return {
+        "time_group": "weeks",
+        "window": 3,
+        "periods": 12,
+        "counted": {"count": 8, "first": "2026-09-14", "last": "2026-11-02"},
+        "steps": [{"event": event, "count": count} for event, count in steps],
+        **data,
+    }
+
+
+def test_render_html_funnel_shows_a_row_per_step() -> None:
+    html = render_html_funnel(
+        _funnel([("signup", 2000), ("task", 1500), ("pro", 3)]),
+        [("Signed <up>", "signup"), ("Task added", "task")],
+    )
+    assert "Signed &lt;up&gt;<code>signup</code>" in html
+    assert "<code>pro</code>" in html  # an event without a label shows its name
+    assert "<strong>3</strong> of 2,000 entrants matched all 3 steps" in html
+    assert "(0.15%)" in html
+    assert ">−500<" in html
+    assert "% of previous" in html
+    assert (
+        "8 complete weeks · 14 Sep 2026 – 2 Nov 2026 · window: entry week + 3 more"
+        " · 4 newer weeks left out, their windows are still open"
+    ) in html
+    assert "The order of the steps isn&#39;t checked." in html
+
+    two_steps = render_html_funnel(_funnel([("signup", 2000), ("task", 1500)]))
+    assert "% of previous" not in two_steps  # the same as % of entrants
+
+
+def test_render_html_funnel_explains_an_empty_funnel() -> None:
+    no_windows = _funnel(
+        [("a", 0), ("b", 0)], counted={"count": 0, "first": None, "last": None}
+    )
+    assert "has a closed window yet" in render_html_funnel(no_windows)
+    assert "Nobody did step 1" in render_html_funnel(_funnel([("a", 0), ("b", 0)]))
 
 
 @pytest.mark.parametrize("window", [0, 1, 3])
