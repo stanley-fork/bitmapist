@@ -823,12 +823,15 @@ class BitOperation(
 
         event_redis_keys = [ev.redis_key for ev in events]
 
-        prefix = getattr(local_thread, "bitop_prefix", None) or "trackist_bitop_"
+        scope = getattr(local_thread, "bitop_scope", None)
+        prefix, ttl = scope or ("trackist_bitop_", None)
         self.redis_key = "{}{}_{}".format(prefix, op_name, "-".join(event_redis_keys))
         _bitop_keys()[system].add(self.redis_key)
 
         cli = get_redis(system)
         cli.bitop(op_name, self.redis_key, *event_redis_keys)
+        if ttl:
+            cli.expire(self.redis_key, ttl)
 
 
 class BitOpAnd(BitOperation):
@@ -911,22 +914,24 @@ def iso_to_gregorian(iso_year: int, iso_week: int, iso_day: int) -> date:
 
 
 @contextmanager
-def _bitop_key_prefix(prefix: str) -> Iterator[None]:
+def _bitop_key_prefix(prefix: str, ttl: int | None = None) -> Iterator[None]:
     """
     Name the BitOps built on this thread inside the block `<prefix><op>_...`
     instead of `trackist_bitop_<op>_...`, so a caller can own them: keys named
     only after their operands are shared with every request that builds the
     same operation. `prefix` must start with `trackist_bitop_`, so
-    `delete_temporary_bitop_keys` still finds them.
+    `delete_temporary_bitop_keys` still finds them. With `ttl`, they also
+    expire after that many seconds, in case the caller dies before deleting
+    them: nothing else would reuse or delete a name of its own.
     """
     if not prefix.startswith("trackist_bitop_"):
         raise ValueError(f"BitOp key prefix {prefix!r} must start with trackist_bitop_")
-    previous = getattr(local_thread, "bitop_prefix", None)
-    local_thread.bitop_prefix = prefix
+    previous = getattr(local_thread, "bitop_scope", None)
+    local_thread.bitop_scope = (prefix, ttl)
     try:
         yield
     finally:
-        local_thread.bitop_prefix = previous
+        local_thread.bitop_scope = previous
 
 
 def _bitop_keys() -> defaultdict[System, set[str]]:

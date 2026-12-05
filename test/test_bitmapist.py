@@ -239,7 +239,13 @@ def test_bitop_key_prefix_names_the_bitops_built_in_its_block() -> None:
     with _bitop_key_prefix("trackist_bitop_mine_"):
         mine = BitOpAnd(task1, task2)
         nested = BitOpOr(mine, task1)
+    with _bitop_key_prefix("trackist_bitop_expiring_", ttl=60):
+        expiring = BitOpAnd(task1, task2)
     after = BitOpAnd(task1, task2)
+
+    cli = get_redis()
+    assert cli.ttl(mine.redis_key) == cli.ttl(after.redis_key) == -1  # no expiry
+    assert 0 < cli.ttl(expiring.redis_key) <= 60
 
     assert mine.redis_key.startswith("trackist_bitop_mine_AND_")
     assert nested.redis_key.startswith("trackist_bitop_mine_OR_trackist_bitop_mine_")

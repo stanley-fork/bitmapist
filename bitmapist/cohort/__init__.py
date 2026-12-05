@@ -899,7 +899,7 @@ def _count_funnel(
             # delete what the handler built.
             prefix = f"{scratch.prefix}_handler_"
             try:
-                with _bitop_key_prefix(prefix):
+                with _bitop_key_prefix(prefix, ttl=_SCRATCH_TTL):
                     built = fn_get_events(name, when, system).redis_key
                 # bitmapist-server's BITOP OR takes two sources at least.
                 return scratch.combine("OR", [built, built])

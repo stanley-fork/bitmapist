@@ -799,10 +799,13 @@ def test_funnel_reports_only_periods_that_have_started() -> None:
 
 def test_funnel_with_a_custom_handler_step(monkeypatch: pytest.MonkeyPatch) -> None:
     built = []
+    ttls = []
 
     def web_or_ios(key: str, cls: Any, cls_args: tuple[Any, ...]) -> Any:
         built.append(cls_args)
-        return cls("web", *cls_args) | cls("ios", *cls_args)
+        either = cls("web", *cls_args) | cls("ios", *cls_args)
+        ttls.append(get_redis().ttl(either.redis_key))
+        return either
 
     monkeypatch.setitem(bitmapist.cohort.CUSTOM_HANDLERS, "web_or_ios", web_or_ios)
     mark_event("a", 1, now=_day(2))
@@ -826,6 +829,10 @@ def test_funnel_with_a_custom_handler_step(monkeypatch: pytest.MonkeyPatch) -> N
     assert counts == [3, 3]
     # Both entry windows reach the 3rd; the handler builds it once.
     assert len(built) == len(set(built)) == 3
+    # Its keys are its own, so each expires in case the cleanup never runs
+    # (-2: an empty result writes no key).
+    assert sorted(ttl > 0 for ttl in ttls) == [False, True, True]
+    assert all(ttl == -2 or 0 < ttl <= 3600 for ttl in ttls)
     assert len(callers) == 2
     # Only the caller's BitOp is still registered, so a long-lived thread
     # doesn't collect the handler's keys.
