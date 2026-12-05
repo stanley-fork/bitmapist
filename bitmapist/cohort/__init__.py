@@ -750,6 +750,8 @@ def get_funnel_data(
 
     :param :steps 2 to 8 distinct event names, in funnel order
     :param :time_group The period: `days`, `weeks`, `months` or `years`
+    :param :system The bitmapist system to read; a pipeline won't do, since
+        counts are read as it goes
     :param :num_results How many entry periods the range has
     :param :window How many periods after the entry period count, from 0
     :param :start_date The first entry period, as `YYYY-MM-DD`
@@ -774,7 +776,7 @@ def get_funnel_data(
                 f"Funnel step {k + 1} repeats step {names.index(name) + 1} ({name});"
                 " each step must be a different event"
             )
-    if time_group not in _PERIOD_UNITS:
+    if time_group not in _EVENTS_FNS:
         raise ValueError(f"Unknown time_group {time_group!r}")
     num_results = int(num_results)
     window = int(window)
@@ -833,11 +835,12 @@ def _count_funnel(
     """Step counts over `entries`: per entry period, each step narrows the last."""
     fn_get_events = _EVENTS_FNS[time_group]
     scratch = _Scratch(system)
-    years: dict[tuple[str, int], str] = {}
+    # Bitmaps this call built as its own, by event and period start, so each
+    # is built once however many entry windows reach it.
+    owned: dict[tuple[str, datetime], str] = {}
     unions: list[str | None] = [None] * len(names)
 
-    def key_of(name: str, when: datetime) -> str:
-        """The key of `name`'s bitmap for `when`'s period, safe for the whole call."""
+    def build(name: str, when: datetime) -> str:
         if name in CUSTOM_HANDLERS:
             # A handler builds BitOps named after their operands, which another
             # request can delete at any time: copy its result into this call's
@@ -845,42 +848,35 @@ def _count_funnel(
             registered = _registered_bitop_keys()
             try:
                 built = fn_get_events(name, when, system).redis_key
+                # bitmapist-server's BITOP OR takes two sources at least.
                 return scratch.combine("OR", [built, built])
             finally:
                 _drop_bitop_keys_since(registered)
-        if time_group == "years":
-            # `YearEvents` ORs the 12 months under a shared key; build each
-            # year as this call's own, once.
-            year = (name, when.year)
-            if year not in years:
-                months = [
-                    MonthEvents(name, when.year, month, system).redis_key
-                    for month in range(1, 13)
-                ]
-                years[year] = scratch.combine("OR", months)
-            return years[year]
-        return fn_get_events(name, when, system).redis_key
+        # `YearEvents` ORs the 12 months under a shared key.
+        months = [
+            MonthEvents(name, when.year, month, system).redis_key
+            for month in range(1, 13)
+        ]
+        return scratch.combine("OR", months)
 
-    def release(keys: Iterable[str]) -> None:
-        """Free intermediates, but never a running union or a cached year."""
-        kept = {*years.values(), *(union for union in unions if union)}
-        scratch.drop([key for key in keys if key not in kept])
+    def key_of(name: str, when: datetime) -> str:
+        """The key of `name`'s bitmap for the period starting at `when`."""
+        if name not in CUSTOM_HANDLERS and time_group != "years":
+            return fn_get_events(name, when, system).redis_key
+        if (name, when) not in owned:
+            owned[name, when] = build(name, when)
+        return owned[name, when]
 
     def add_to_union(k: int, chain: str) -> None:
         union = unions[k]
         unions[k] = chain if union is None else scratch.combine("OR", [union, chain])
-        if union is not None:
-            release([union])
 
     try:
         for entry in entries:
-            # Entries go forward and windows only look ahead, so earlier years
-            # are done with.
-            for year, key in list(years.items()):
-                if year[1] < entry.year and key not in unions:
-                    del years[year]
-                    scratch.drop([key])
-            before = set(scratch.keys)
+            # Entries go forward and windows only look ahead, so earlier
+            # periods are done with.
+            for period in [period for period in owned if period[1] < entry]:
+                del owned[period]
             chain = key_of(names[0], entry)
             if scratch.count(chain):
                 add_to_union(0, chain)
@@ -898,28 +894,33 @@ def _count_funnel(
                     if not scratch.count(chain):
                         break
                     add_to_union(k, chain)
-            # Only the running unions and cached years outlive an entry, which
-            # bounds the memory.
-            release(scratch.keys - before)
+            # Only the running unions and the bitmaps still ahead outlive an
+            # entry, which bounds the memory; the rest go in one DEL.
+            scratch.drop(scratch.keys - {*owned.values(), *unions})
         return [scratch.count(union) if union else 0 for union in unions]
     finally:
         scratch.drop(scratch.keys)
 
 
-def _registered_bitop_keys() -> set[str]:
-    """The BitOp keys this thread has registered, whatever system they're under."""
-    return {key for keys in _bitop_keys().values() for key in keys}
+def _registered_bitop_keys() -> set[tuple[tuple[Any, ...], str]]:
+    """The BitOp keys this thread has registered, with the database they're in."""
+    return {
+        (_database(system), key)
+        for system, keys in _bitop_keys().items()
+        for key in keys
+    }
 
 
-def _drop_bitop_keys_since(registered: set[str]) -> None:
+def _drop_bitop_keys_since(registered: set[tuple[tuple[Any, ...], str]]) -> None:
     """
     Delete the BitOp keys registered since `registered`, and only those. Two
-    systems can be the same Redis (a name and its client), so a key counts as
-    already there whichever system registered it.
+    systems can be the same database (a name and its client), so a key counts
+    as already there whichever of them registered it.
     """
     registry = _bitop_keys()
     for system, keys in list(registry.items()):
-        added = keys - registered
+        database = _database(system)
+        added = {key for key in keys if (database, key) not in registered}
         if added:
             get_redis(system).delete(*added)
             keys -= added
@@ -927,11 +928,20 @@ def _drop_bitop_keys_since(registered: set[str]) -> None:
             del registry[system]  # don't keep a client alive for an empty set
 
 
+def _database(system: System) -> tuple[Any, ...]:
+    """Where `system`'s keys live, the same for every name of one database."""
+    options = get_redis(system).connection_pool.connection_kwargs
+    return tuple(options.get(name) for name in ("host", "port", "path", "db"))
+
+
 def _client(system: System) -> Redis:
     client = get_redis(system)
     if isinstance(client, Pipeline):
         raise TypeError("Funnels read counts as they go, so system can't be a pipeline")
     return client
+
+
+_SCRATCH_TTL = 3600
 
 
 class _Scratch:
@@ -951,7 +961,12 @@ class _Scratch:
         key = f"{self.prefix}_{self.made}"
         self.made += 1
         self.keys.add(key)
-        self.cli.bitop(operation, key, *sources)
+        # The expiry only matters if the process dies mid-call; a call takes
+        # seconds and deletes its keys when done.
+        with self.cli.pipeline(transaction=False) as pipe:
+            pipe.bitop(operation, key, *sources)
+            pipe.expire(key, _SCRATCH_TTL)
+            pipe.execute()
         return key
 
     def count(self, key: str) -> int:

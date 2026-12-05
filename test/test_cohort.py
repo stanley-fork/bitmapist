@@ -6,7 +6,14 @@ from typing import Any
 import pytest
 
 import bitmapist.cohort
-from bitmapist import BitOpOr, DayEvents, WeekEvents, get_redis, mark_event
+from bitmapist import (
+    BitOpOr,
+    DayEvents,
+    WeekEvents,
+    delete_all_events,
+    get_redis,
+    mark_event,
+)
 from bitmapist.cohort import (
     EventNames,
     _chart_data,
@@ -700,6 +707,24 @@ def test_funnel_years_and_months() -> None:
     assert get_redis().keys("trackist_bitop_*") == []
 
 
+def test_funnel_by_year_across_entry_years() -> None:
+    # 2024's own bitmaps are let go once the 2025 entry starts, while step 1's
+    # still holds everyone who entered in 2024.
+    mark_event("a", 1, now=datetime(2024, 3, 1, tzinfo=UTC))
+    mark_event("b", 1, now=datetime(2024, 9, 1, tzinfo=UTC))
+    mark_event("a", 2, now=datetime(2025, 3, 1, tzinfo=UTC))
+    counts = _funnel_counts(
+        ["a", "b"],
+        time_group="years",
+        num_results=2,
+        window=0,
+        start_date="2024-01-01",
+        now=datetime(2026, 11, 30, tzinfo=UTC),
+    )
+    assert counts == [2, 1]
+    assert get_redis().keys("trackist_bitop_*") == []
+
+
 def test_funnel_compares_periods_in_utc() -> None:
     mark_event("a", 1, now=datetime(2025, 12, 31, 12, tzinfo=UTC))
     # 00:30 on Jan 1 in UTC+2 is still Dec 31 in UTC, so that day is open.
@@ -754,7 +779,10 @@ def test_funnel_reports_only_periods_that_have_started() -> None:
 
 
 def test_funnel_with_a_custom_handler_step(monkeypatch: pytest.MonkeyPatch) -> None:
+    built = []
+
     def web_or_ios(key: str, cls: Any, cls_args: tuple[Any, ...]) -> Any:
+        built.append(cls_args)
         return cls("web", *cls_args) | cls("ios", *cls_args)
 
     monkeypatch.setitem(bitmapist.cohort.CUSTOM_HANDLERS, "web_or_ios", web_or_ios)
@@ -762,6 +790,7 @@ def test_funnel_with_a_custom_handler_step(monkeypatch: pytest.MonkeyPatch) -> N
     mark_event("web", 1, now=_day(3))
     mark_event("a", 2, now=_day(2))
     mark_event("ios", 2, now=_day(2))
+    mark_event("a", 3, now=_day(3))
     # The caller's own BitOp for the same key, under another name for the same Redis.
     callers = BitOpOr(
         get_redis(), DayEvents("web", 2026, 11, 3), DayEvents("ios", 2026, 11, 3)
@@ -769,14 +798,49 @@ def test_funnel_with_a_custom_handler_step(monkeypatch: pytest.MonkeyPatch) -> N
 
     counts = _funnel_counts(
         ["a", "web_or_ios"],
-        num_results=1,
+        num_results=2,
         window=1,
         start_date="2026-11-02",
         now=_day(30),
     )
-    assert counts == [2, 2]
+    assert counts == [3, 2]
+    # Both entry windows reach the 3rd; the handler builds it once.
+    assert len(built) == len(set(built)) == 3
     assert len(callers) == 1
     assert get_redis().keys("trackist_bitop_*") == [callers.redis_key.encode()]
+
+
+def test_funnel_custom_handler_cleans_up_its_own_database(
+    backend_type: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    if backend_type == "bitmapist-server":
+        pytest.skip("bitmapist-server does not support multiple databases (db != 0)")
+
+    def web_or_ios(key: str, cls: Any, cls_args: tuple[Any, ...]) -> Any:
+        # `|` always runs on "default"; the system is the last of `cls_args`.
+        system = cls_args[-1]
+        return BitOpOr(system, cls("web", *cls_args), cls("ios", *cls_args))
+
+    monkeypatch.setitem(bitmapist.cohort.CUSTOM_HANDLERS, "web_or_ios", web_or_ios)
+    # The caller's BitOp in database 0 has the key the handler builds in 1.
+    mark_event("web", 9, now=_day(2))
+    callers = BitOpOr(DayEvents("web", 2026, 11, 2), DayEvents("ios", 2026, 11, 2))
+    try:
+        mark_event("a", 1, now=_day(2), system="db1")
+        mark_event("web", 1, now=_day(2), system="db1")
+        counts = _funnel_counts(
+            ["a", "web_or_ios"],
+            system="db1",
+            num_results=1,
+            window=0,
+            start_date="2026-11-02",
+            now=_day(30),
+        )
+        assert counts == [1, 1]
+        assert get_redis("db1").keys("trackist_bitop_*") == []
+        assert get_redis().keys("trackist_bitop_*") == [callers.redis_key.encode()]
+    finally:
+        delete_all_events(system="db1")
 
 
 @pytest.mark.parametrize(
