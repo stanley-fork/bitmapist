@@ -7,13 +7,14 @@ import socket
 import subprocess
 import time
 import warnings
+from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from bitmapist import delete_all_events, get_redis, setup_redis
+from bitmapist import delete_all_events, get_redis, local_thread, setup_redis
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -348,3 +349,9 @@ def wait_for_socket(host: str, port: int, seconds: int = 10) -> None:
         time.sleep(polling_interval)
 
     raise RuntimeError(f"Service at {host}:{port} is unreachable")
+
+
+@pytest.fixture(autouse=True)
+def _own_bitop_registry(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Each test starts with an empty BitOp registry and leaves none behind."""
+    monkeypatch.setattr(local_thread, "bitop_keys", defaultdict(set), raising=False)

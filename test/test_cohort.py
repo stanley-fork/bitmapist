@@ -3,6 +3,7 @@ import random
 import re
 from datetime import UTC, date, datetime, timedelta, timezone, tzinfo
 from typing import Any
+from uuid import UUID, uuid4
 
 import pytest
 
@@ -11,12 +12,12 @@ from bitmapist import (
     BitOpOr,
     DayEvents,
     WeekEvents,
-    delete_all_events,
     get_redis,
     mark_event,
 )
 from bitmapist.cohort import (
     EventNames,
+    TimeGroup,
     _chart_data,
     _compare,
     _complete_periods,
@@ -708,19 +709,36 @@ def test_funnel_years_and_months() -> None:
     assert get_redis().keys("trackist_bitop_*") == []
 
 
+def _year(year: int) -> datetime:
+    return datetime(year, 6, 1, tzinfo=UTC)
+
+
 def test_funnel_by_year_across_entry_years() -> None:
-    # 2024's own bitmaps are let go once the 2025 entry starts, while step 1's
-    # still holds everyone who entered in 2024.
-    mark_event("a", 1, now=datetime(2024, 3, 1, tzinfo=UTC))
-    mark_event("b", 1, now=datetime(2024, 9, 1, tzinfo=UTC))
-    mark_event("a", 2, now=datetime(2025, 3, 1, tzinfo=UTC))
+    # Nobody enters in 2025, so 2024's own step-1 bitmap, let go by the cache,
+    # must live on as the running union until 2026 adds to it.
+    mark_event("a", 1, now=_year(2024))
+    mark_event("b", 1, now=_year(2024))
+    mark_event("a", 2, now=_year(2026))
     counts = _funnel_counts(
         ["a", "b"],
         time_group="years",
-        num_results=2,
+        num_results=3,
         window=0,
         start_date="2024-01-01",
-        now=datetime(2026, 11, 30, tzinfo=UTC),
+        now=_year(2027),
+    )
+    assert counts == [2, 1]
+    # Both entry windows reach 2024's own B bitmap: the second must find it whole.
+    mark_event("c", 3, now=_year(2023))
+    mark_event("c", 4, now=_year(2024))
+    mark_event("d", 4, now=_year(2024))
+    counts = _funnel_counts(
+        ["c", "d"],
+        time_group="years",
+        num_results=2,
+        window=1,
+        start_date="2023-01-01",
+        now=_year(2026),
     )
     assert counts == [2, 1]
     assert get_redis().keys("trackist_bitop_*") == []
@@ -781,10 +799,13 @@ def test_funnel_reports_only_periods_that_have_started() -> None:
 
 def test_funnel_with_a_custom_handler_step(monkeypatch: pytest.MonkeyPatch) -> None:
     built = []
+    ttls = []
 
     def web_or_ios(key: str, cls: Any, cls_args: tuple[Any, ...]) -> Any:
         built.append(cls_args)
-        return cls("web", *cls_args) | cls("ios", *cls_args)
+        either = cls("web", *cls_args) | cls("ios", *cls_args)
+        ttls.append(get_redis().ttl(either.redis_key))
+        return either
 
     monkeypatch.setitem(bitmapist.cohort.CUSTOM_HANDLERS, "web_or_ios", web_or_ios)
     mark_event("a", 1, now=_day(2))
@@ -792,6 +813,7 @@ def test_funnel_with_a_custom_handler_step(monkeypatch: pytest.MonkeyPatch) -> N
     mark_event("a", 2, now=_day(2))
     mark_event("ios", 2, now=_day(2))
     mark_event("a", 3, now=_day(3))
+    mark_event("ios", 3, now=_day(3))  # read again by the second entry window
     # The caller's own BitOp for the same key, under another name for the same Redis.
     callers = BitOpOr(
         get_redis(), DayEvents("web", 2026, 11, 3), DayEvents("ios", 2026, 11, 3)
@@ -804,11 +826,64 @@ def test_funnel_with_a_custom_handler_step(monkeypatch: pytest.MonkeyPatch) -> N
         start_date="2026-11-02",
         now=_day(30),
     )
-    assert counts == [3, 2]
+    assert counts == [3, 3]
     # Both entry windows reach the 3rd; the handler builds it once.
     assert len(built) == len(set(built)) == 3
-    assert len(callers) == 1
+    # Its keys are its own, so each expires in case the cleanup never runs
+    # (-2: an empty result writes no key).
+    assert sorted(ttl > 0 for ttl in ttls) == [False, True, True]
+    assert all(ttl == -2 or 0 < ttl <= 3600 for ttl in ttls)
+    assert len(callers) == 2
+    # Only the caller's BitOp is still registered, so a long-lived thread
+    # doesn't collect the handler's keys.
+    registered = bitmapist._bitop_keys()
+    assert [key for keys in registered.values() for key in keys] == [callers.redis_key]
     assert get_redis().keys("trackist_bitop_*") == [callers.redis_key.encode()]
+
+
+def test_funnel_custom_handler_keys_are_its_own(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def web_or_ios(key: str, cls: Any, cls_args: tuple[Any, ...]) -> Any:
+        web, ios = cls("web", *cls_args), cls("ios", *cls_args)
+        either = web | ios
+        # Another request that built the same BitOp deletes it when it's done.
+        get_redis().delete(f"trackist_bitop_OR_{web.redis_key}-{ios.redis_key}")
+        return either
+
+    monkeypatch.setitem(bitmapist.cohort.CUSTOM_HANDLERS, "web_or_ios", web_or_ios)
+    mark_event("a", 1, now=_day(2))
+    mark_event("web", 1, now=_day(2))
+    counts = _funnel_counts(
+        ["a", "web_or_ios"],
+        num_results=1,
+        window=0,
+        start_date="2026-11-02",
+        now=_day(30),
+    )
+    assert counts == [1, 1]
+    assert get_redis().keys("trackist_bitop_*") == []
+
+
+def test_funnel_custom_handler_that_raises_leaves_nothing_behind(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def broken(key: str, cls: Any, cls_args: tuple[Any, ...]) -> Any:
+        cls("web", *cls_args) | cls("ios", *cls_args)
+        raise RuntimeError("handler failed")
+
+    monkeypatch.setitem(bitmapist.cohort.CUSTOM_HANDLERS, "broken", broken)
+    mark_event("a", 1, now=_day(2))
+    with pytest.raises(RuntimeError, match="handler failed"):
+        get_funnel_data(
+            ["a", "broken"],
+            num_results=1,
+            window=0,
+            start_date="2026-11-02",
+            now=_day(30),
+        )
+    assert get_redis().keys("trackist_bitop_*") == []
+    assert not any(bitmapist._bitop_keys().values())
 
 
 def test_funnel_custom_handler_cleans_up_its_own_database(
@@ -820,17 +895,20 @@ def test_funnel_custom_handler_cleans_up_its_own_database(
     def web_or_ios(key: str, cls: Any, cls_args: tuple[Any, ...]) -> Any:
         # `|` always runs on "default"; the system is the last of `cls_args`.
         system = cls_args[-1]
-        return BitOpOr(system, cls("web", *cls_args), cls("ios", *cls_args))
+        return BitOpOr(system, cls(web, *cls_args), cls(ios, *cls_args))
 
+    # Event and scratch names of this test's own, so cleanup can't touch
+    # anything else in database 1, which the test fixtures don't check is empty.
+    token = uuid4().hex
+    monkeypatch.setattr(bitmapist.cohort, "uuid4", lambda: UUID(token))
+    entry, web, ios = (f"{name}_{token}" for name in ("a", "web", "ios"))
     monkeypatch.setitem(bitmapist.cohort.CUSTOM_HANDLERS, "web_or_ios", web_or_ios)
-    # The caller's BitOp in database 0 has the key the handler builds in 1.
-    mark_event("web", 9, now=_day(2))
-    callers = BitOpOr(DayEvents("web", 2026, 11, 2), DayEvents("ios", 2026, 11, 2))
+    db1 = get_redis("db1")
     try:
-        mark_event("a", 1, now=_day(2), system="db1")
-        mark_event("web", 1, now=_day(2), system="db1")
+        mark_event(entry, 1, now=_day(2), system="db1")
+        mark_event(web, 1, now=_day(2), system="db1")
         counts = _funnel_counts(
-            ["a", "web_or_ios"],
+            [entry, "web_or_ios"],
             system="db1",
             num_results=1,
             window=0,
@@ -838,10 +916,50 @@ def test_funnel_custom_handler_cleans_up_its_own_database(
             now=_day(30),
         )
         assert counts == [1, 1]
-        assert get_redis("db1").keys("trackist_bitop_*") == []
-        assert get_redis().keys("trackist_bitop_*") == [callers.redis_key.encode()]
+        assert db1.keys(f"trackist_bitop_*{token}*") == []
     finally:
-        delete_all_events(system="db1")
+        mine = db1.keys(f"trackist_*{token}*")
+        if mine:
+            db1.delete(*mine)
+
+
+def test_funnel_keeps_few_scratch_keys_and_expires_them(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    live: list[list[int]] = []
+
+    def any_web(key: str, cls: Any, cls_args: tuple[Any, ...]) -> Any:
+        # Called mid-run, once per new period: what does the call hold now?
+        cli = get_redis()
+        keys = cli.keys("trackist_bitop_funnel_*")
+        live.append([cli.ttl(key) for key in keys])
+        if len(live) == 3:
+            # Nearly expired: whatever the run keeps must get its expiry back.
+            for name in keys:
+                cli.expire(name, 60)
+        return cls("web", *cls_args)
+
+    monkeypatch.setitem(bitmapist.cohort.CUSTOM_HANDLERS, "any_web", any_web)
+    for day in range(1, 25):
+        for event in ["a", "b", "web"]:
+            mark_event(event, day, now=_day(day))
+
+    def peak(num_results: int) -> int:
+        live.clear()
+        counts = _funnel_counts(
+            ["a", "b", "any_web"],
+            num_results=num_results,
+            window=1,
+            start_date="2026-11-01",
+            now=_day(30),
+        )
+        assert counts == [num_results] * 3
+        return max(len(ttls) for ttls in live)
+
+    # Entries free what they're done with, so a longer range holds no more.
+    assert peak(4) == peak(16)
+    assert all(0 < ttl <= 3600 for ttls in live for ttl in ttls)
+    assert all(ttl > 60 for ttls in live[3:] for ttl in ttls)
 
 
 @pytest.mark.parametrize(
@@ -858,6 +976,19 @@ def test_funnel_rejects_too_few_too_many_or_repeated_steps(
 ) -> None:
     with pytest.raises(ValueError, match=re.escape(error)):
         get_funnel_data(steps, now=_day(30))
+
+
+@pytest.mark.parametrize(
+    ("time_group", "window", "num_results"),
+    [("days", 999_999, 1), ("months", 0, 99_999), ("years", 9_000, 1)],
+)
+def test_funnel_rejects_a_range_past_the_calendar(
+    time_group: TimeGroup, window: int, num_results: int
+) -> None:
+    with pytest.raises(ValueError, match="past year 1 or 9999"):
+        get_funnel_data(
+            ["a", "b"], time_group, num_results=num_results, window=window, now=_day(30)
+        )
 
 
 def test_render_html_form_offers_the_funnel_only_when_the_host_does() -> None:
@@ -909,7 +1040,8 @@ def test_render_html_form_shows_back_a_step_it_doesnt_offer() -> None:
     )
     step = html.split('name="funnel"')[2]
     assert (
-        '<option value="gone&lt;b&gt;" selected="selected">gone&lt;b&gt; (not available)'
+        '<option value="gone&lt;b&gt;" selected="selected" data-unavailable="">'
+        "gone&lt;b&gt; (not available)"
     ) in step
     # A window that isn't a preset comes back, in the unit of the periods.
     assert '<option value="5" selected="selected">Entry week + 5 more</option>' in html

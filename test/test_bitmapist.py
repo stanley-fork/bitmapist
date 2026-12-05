@@ -1,3 +1,4 @@
+import threading
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -10,6 +11,7 @@ from bitmapist import (
     MonthEvents,
     WeekEvents,
     YearEvents,
+    _bitop_key_prefix,
     get_event_names,
     get_redis,
     mark_event,
@@ -224,6 +226,53 @@ def test_bitop_key_sharing() -> None:
     assert len(ev1_both) == len(ev2_both) == 2
     ev1_both.delete()
     assert len(ev1_both) == len(ev2_both) == 0
+
+
+def test_bitop_key_prefix_names_the_bitops_built_in_its_block() -> None:
+    today = datetime.now(tz=UTC)
+    mark_event("task1", 111, now=today)
+    mark_event("task2", 111, now=today)
+    task1 = DayEvents("task1", today.year, today.month, today.day)
+    task2 = DayEvents("task2", today.year, today.month, today.day)
+
+    shared = BitOpAnd(task1, task2)
+    with _bitop_key_prefix("trackist_bitop_mine_"):
+        mine = BitOpAnd(task1, task2)
+        nested = BitOpOr(mine, task1)
+    with _bitop_key_prefix("trackist_bitop_expiring_", ttl=60):
+        expiring = BitOpAnd(task1, task2)
+    after = BitOpAnd(task1, task2)
+
+    cli = get_redis()
+    assert cli.ttl(mine.redis_key) == cli.ttl(after.redis_key) == -1  # no expiry
+    assert 0 < cli.ttl(expiring.redis_key) <= 60
+
+    assert mine.redis_key.startswith("trackist_bitop_mine_AND_")
+    assert nested.redis_key.startswith("trackist_bitop_mine_OR_trackist_bitop_mine_")
+    assert after.redis_key == shared.redis_key  # shared names again after the block
+    shared.delete()
+    assert len(mine) == 1  # another request deleting the shared key can't touch it
+    with pytest.raises(ValueError, match="trackist_bitop_"), _bitop_key_prefix("mine_"):
+        pass
+
+
+def test_bitop_key_prefix_restores_the_outer_one_and_stays_on_its_thread() -> None:
+    today = datetime.now(tz=UTC)
+    day = DayEvents("task1", today.year, today.month, today.day)
+    other = DayEvents("task2", today.year, today.month, today.day)
+    elsewhere: list[str] = []
+    with _bitop_key_prefix("trackist_bitop_outer_"):
+        with pytest.raises(RuntimeError), _bitop_key_prefix("trackist_bitop_inner_"):
+            assert BitOpAnd(day, other).redis_key.startswith("trackist_bitop_inner_")
+            raise RuntimeError
+        assert BitOpAnd(day, other).redis_key.startswith("trackist_bitop_outer_")
+        thread = threading.Thread(
+            target=lambda: elsewhere.append(BitOpAnd(day, other).redis_key)
+        )
+        thread.start()
+        thread.join()
+    assert elsewhere[0].startswith("trackist_bitop_AND_")
+    assert BitOpAnd(day, other).redis_key.startswith("trackist_bitop_AND_")
 
 
 def test_events_marked() -> None:

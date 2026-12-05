@@ -65,6 +65,7 @@ Get the data and render it via HTML::
 import json
 import math
 from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Set as AbstractSet
 from datetime import UTC, date, datetime, timedelta
 from os import path
 from typing import Any, Literal
@@ -83,6 +84,7 @@ from bitmapist import (
     System,
     WeekEvents,
     YearEvents,
+    _bitop_key_prefix,
     _bitop_keys,
     delete_runtime_bitop_keys,
     get_redis,
@@ -833,23 +835,32 @@ def get_funnel_data(
     # Bitmap periods are UTC, so compare in UTC whatever zone `now` is in.
     now = (now or datetime.now(tz=UTC)).astimezone(UTC)
     current = _period_start(now, time_group)
+    start = None
     if start_date:
         start = datetime.strptime(start_date, "%Y-%m-%d").replace(tzinfo=UTC)
         if start.date() > now.date():
             raise ValueError(f"Start date {start_date} is in the future.")
-        first = _period_start(start, time_group)
-    else:
-        # The newest entry period whose window has ended, and the ones before.
-        newest = _shift(current, time_group, -(window + 1))
-        first = _shift(newest, time_group, -(num_results - 1))
-    entries = []
-    for i in range(num_results):
-        entry = _shift(first, time_group, i)
-        if entry > current:
-            break  # later entries can't have a closed window either
-        entries.append(entry)
-    # A window has ended once the period after its last one has started.
-    closed = [entry for entry in entries if _shift(entry, time_group, window) < current]
+    try:
+        if start:
+            first = _period_start(start, time_group)
+        else:
+            # The newest entry period whose window has ended, and the ones before.
+            newest = _shift(current, time_group, -(window + 1))
+            first = _shift(newest, time_group, -(num_results - 1))
+        entries = []
+        for i in range(num_results):
+            entry = _shift(first, time_group, i)
+            if entry > current:
+                break  # later entries can't have a closed window either
+            entries.append(entry)
+        # A window has ended once the period after its last one has started.
+        closed = [
+            entry for entry in entries if _shift(entry, time_group, window) < current
+        ]
+    except (OverflowError, ValueError):
+        raise ValueError(
+            f"window {window} and num_results {num_results} reach past year 1 or 9999"
+        ) from None
 
     counts = [0] * len(names)
     if closed:
@@ -887,16 +898,18 @@ def _count_funnel(
 
     def build(name: str, when: datetime) -> str:
         if name in CUSTOM_HANDLERS:
-            # A handler builds BitOps named after their operands, which another
-            # request can delete at any time: copy its result into this call's
-            # own key at once, then delete what the handler built.
-            registered = _registered_bitop_keys()
+            # A handler's BitOps would be named after their operands, shared
+            # with every request that builds the same ones and could delete them
+            # mid-read: name them as this call's own, copy the result, and
+            # delete what the handler built.
+            prefix = f"{scratch.prefix}_handler_"
             try:
-                built = fn_get_events(name, when, system).redis_key
+                with _bitop_key_prefix(prefix, ttl=_SCRATCH_TTL):
+                    built = fn_get_events(name, when, system).redis_key
                 # bitmapist-server's BITOP OR takes two sources at least.
                 return scratch.combine("OR", [built, built])
             finally:
-                _drop_bitop_keys_since(registered)
+                _drop_bitop_keys(prefix)
         # `YearEvents` ORs the 12 months under a shared key.
         months = [
             MonthEvents(name, when.year, month, system).redis_key
@@ -940,43 +953,23 @@ def _count_funnel(
                         break
                     add_to_union(k, chain)
             # Only the running unions and the bitmaps still ahead outlive an
-            # entry, which bounds the memory; the rest go in one DEL.
-            scratch.drop(scratch.keys - {*owned.values(), *unions})
+            # entry, which bounds the memory.
+            scratch.keep_only({*owned.values(), *unions})
         return [scratch.count(union) if union else 0 for union in unions]
     finally:
         scratch.drop(scratch.keys)
 
 
-def _registered_bitop_keys() -> set[tuple[tuple[Any, ...], str]]:
-    """The BitOp keys this thread has registered, with the database they're in."""
-    return {
-        (_database(system), key)
-        for system, keys in _bitop_keys().items()
-        for key in keys
-    }
-
-
-def _drop_bitop_keys_since(registered: set[tuple[tuple[Any, ...], str]]) -> None:
-    """
-    Delete the BitOp keys registered since `registered`, and only those. Two
-    systems can be the same database (a name and its client), so a key counts
-    as already there whichever of them registered it.
-    """
+def _drop_bitop_keys(prefix: str) -> None:
+    """Delete the BitOps this thread built under `prefix`, and forget them."""
     registry = _bitop_keys()
     for system, keys in list(registry.items()):
-        database = _database(system)
-        added = {key for key in keys if (database, key) not in registered}
-        if added:
-            get_redis(system).delete(*added)
-            keys -= added
+        mine = {key for key in keys if key.startswith(prefix)}
+        if mine:
+            get_redis(system).delete(*mine)
+            keys -= mine
         if not keys:
             del registry[system]  # don't keep a client alive for an empty set
-
-
-def _database(system: System) -> tuple[Any, ...]:
-    """Where `system`'s keys live, the same for every name of one database."""
-    options = get_redis(system).connection_pool.connection_kwargs
-    return tuple(options.get(name) for name in ("host", "port", "path", "db"))
 
 
 def _client(system: System) -> Redis:
@@ -1016,6 +1009,21 @@ class _Scratch:
 
     def count(self, key: str) -> int:
         return int(self.cli.bitcount(key))
+
+    def keep_only(self, keep: AbstractSet[str | None]) -> None:
+        """
+        Delete every key but `keep` and push back the expiry of those kept, in
+        one round trip, so a long call can't lose a running union.
+        """
+        drop = self.keys - keep
+        with self.cli.pipeline(transaction=False) as pipe:
+            if drop:
+                pipe.delete(*drop)
+            for key in self.keys - drop:
+                pipe.expire(key, _SCRATCH_TTL)
+            pipe.execute()
+        # Only once they're gone, so the final cleanup still has them if not.
+        self.keys -= drop
 
     def drop(self, keys: Iterable[str]) -> None:
         """Delete these keys if this call made them; anything else is left alone."""

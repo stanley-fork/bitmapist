@@ -664,9 +664,12 @@ form.cohort_form input[type='submit']:hover {
         });
     }
 
+    // Whether `select` can take `value`: a submitted event the host no longer
+    // offers stays in its own row, but nothing should copy it elsewhere.
     function offers(select, value) {
         return Array.prototype.some.call(select.options, function (option) {
-            return option.value === value && !option.disabled;
+            return option.value === value && !option.disabled
+                && !option.hasAttribute('data-unavailable');
         });
     }
 
@@ -985,7 +988,7 @@ form.cohort_form input[type='submit']:hover {
         <select name="funnel" ${ 'id="%s"' % step_id if step_id else '' | n } class="cohort-event-select cohort-step-select" ${ 'required="required"' if required else '' } data-placeholder="Choose an event&hellip;">
             <option value=""></option>
             %if step and step not in known:
-            <option value="${ step | h }" selected="selected">${ step | h } (not available)</option>
+            <option value="${ step | h }" selected="selected" data-unavailable="">${ step | h } (not available)</option>
             %endif
             %for title, section, options in groups:
                 %if title is None:
