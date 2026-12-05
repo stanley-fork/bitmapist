@@ -337,6 +337,29 @@ uv run python examples/cohort_demo.py
 
 It seeds ~200 days of synthetic events into a throwaway Redis and serves the form and results at http://127.0.0.1:8099/.
 
+### Funnels
+
+`get_funnel_data` counts an any-order funnel: the people who did step 1 in an entry period, and of those, how many also did every later step down to each row within a window of periods.
+
+```python
+funnel_data = cohort.get_funnel_data(
+    ["user:signup", "task:added", "billing:upgraded:pro"],
+    time_group="weeks",
+    num_results=12,  # entry periods
+    window=3,  # the entry week and the 3 after it
+)
+# The selections you gave render_html_form label the steps.
+html_funnel = cohort.render_html_funnel(funnel_data, selections)
+```
+
+- A funnel has 2 to 8 distinct steps. Bitmaps record whether someone did an event in a period, not when, so the order of the steps isn't checked.
+- Only entry periods whose window has ended are counted, so a drop never comes from a window that's still open.
+- It raises `ValueError` for steps, dates or windows it can't count; show the message to the user.
+
+Pass `funnel_selections` to `render_html_form` to add a Cohort | Funnel switch. In funnel mode the form submits `mode=funnel`, a repeated `funnel` parameter (the steps in order, blank for an empty step) and `funnel_window`. Read `funnel` as a list with blanks kept, and pass `mode`, `funnel` and `funnel_window` back to `render_html_form` so the form shows what was run.
+
+![bitmapist funnel form and results](https://raw.githubusercontent.com/todoist/bitmapist/main/static/funnel_screenshot.png "bitmapist funnel screenshot")
+
 ### Upgrading to 4.0
 
 - Python 3.11 or newer.
