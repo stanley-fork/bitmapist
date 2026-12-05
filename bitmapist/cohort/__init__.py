@@ -321,7 +321,7 @@ def render_html_funnel(
 ) -> str:
     """
     Render a funnel from `get_funnel_data` as HTML: a row per step, with how
-    many people match it and every step before it.
+    many people did it and every step before it.
 
     :param :funnel_data What `get_funnel_data` returned
     :param :selections The selections the steps were picked from, to label them
@@ -354,11 +354,11 @@ def render_html_funnel(
         )
 
     if window == 0:
-        within = f"in the entry {one} itself"
+        within = f"that same {one}"
     elif window == 1:
-        within = f"in the entry {one} or the next"
+        within = f"that {one} or the next"
     else:
-        within = f"in the entry {one} or the {window} {many} after it"
+        within = f"that {one} or the next {window}"
     window_text = f"entry {one} only" if window == 0 else f"entry {one} + {window} more"
     left_out = funnel_data["periods"] - counted["count"]
     scope = None
@@ -371,23 +371,29 @@ def render_html_funnel(
             filter(
                 None,
                 [
-                    f"{counted['count']} complete {one if counted['count'] == 1 else many}",
+                    f"{counted['count']} entry {one if counted['count'] == 1 else many}",
                     first if first == last else f"{first} – {last}",
                     f"window: {window_text}",
-                    left_out
-                    and f"{left_out} newer {one if left_out == 1 else many} left out,"
-                    f" {'its window is' if left_out == 1 else 'their windows are'} still open",
+                    left_out == 1 and f"1 newer {one} left out (window still open)",
+                    left_out > 1
+                    and f"{left_out} newer {many} left out (windows still open)",
                 ],
             )
         )
 
     if not counted["count"]:
         empty = (
-            f"No entry {one} in this range has a closed window yet. Pick an earlier"
-            f" start date{' or a shorter window' if window else ''}."
+            "No window in this range has closed yet. Pick an earlier start date or"
+            " a shorter window."
+            if window
+            else f"No entry {one} in this range has ended yet. Pick an earlier start date."
         )
     elif not entrants:
-        empty = f"Nobody did step 1 in the counted {one if counted['count'] == 1 else many}."
+        empty = (
+            f"Nobody did step 1 in this entry {one}."
+            if counted["count"] == 1
+            else f"Nobody did step 1 in these entry {many}."
+        )
     else:
         empty = None
 
@@ -401,9 +407,8 @@ def render_html_funnel(
             overall=_share(steps[-1]["count"], entrants),
             scope=scope,
             rule=(
-                f"Each row counts people who did step 1 in an entry {one}, and every"
-                f" step down to that row {within}. The order of the steps isn't"
-                " checked."
+                f"Each row counts unique people who did step 1 in an entry {one} and"
+                f" every step up to that row in {within}, in any order."
             ),
             empty=empty,
         )
@@ -425,9 +430,9 @@ _WINDOWS = (0, 1, 2, 3, 4, 6, 7, 12, 14, 30)
 
 def _window_options(time_group: str, current: int) -> list[tuple[int, str]]:
     """The funnel window's choices, worded in `time_group`'s unit."""
-    one, many = _UNIT_NAMES.get(time_group, _UNIT_NAMES["days"])
+    one = _UNIT_NAMES.get(time_group, _UNIT_NAMES["days"])[0]
     return [
-        (n, f"Entry {one} only" if n == 0 else f"+{n} {one if n == 1 else many}")
+        (n, f"Entry {one} only" if n == 0 else f"Entry {one} + {n} more")
         for n in sorted({*_WINDOWS, current})
     ]
 
@@ -776,7 +781,7 @@ def get_funnel_data(
     now: datetime | None = None,
 ) -> dict[str, Any]:
     """
-    Count how many people match each step of an any-order funnel.
+    Count how many people reach each step of an any-order funnel.
 
     Someone matches step k when, in one entry period, they did `steps[0]` and
     every step up to k in that period or the `window` periods after it.
@@ -806,15 +811,15 @@ def get_funnel_data(
     names = list(steps)
     if not FUNNEL_MIN_STEPS <= len(names) <= FUNNEL_MAX_STEPS:
         raise ValueError(
-            f"A funnel needs {FUNNEL_MIN_STEPS} to {FUNNEL_MAX_STEPS} steps, got {len(names)}"
+            f"A funnel needs {FUNNEL_MIN_STEPS} to {FUNNEL_MAX_STEPS} steps, not {len(names)}."
         )
     for k, name in enumerate(names):
         if not name:
-            raise ValueError(f"Funnel step {k + 1} has no event")
+            raise ValueError(f"Choose an event for step {k + 1}.")
         if name in names[:k]:
             raise ValueError(
-                f"Funnel step {k + 1} repeats step {names.index(name) + 1} ({name});"
-                " each step must be a different event"
+                f"Steps {names.index(name) + 1} and {k + 1} both use {name}."
+                " Each step needs its own event."
             )
     if time_group not in _EVENTS_FNS:
         raise ValueError(f"Unknown time_group {time_group!r}")
@@ -831,7 +836,7 @@ def get_funnel_data(
     if start_date:
         start = datetime.strptime(start_date, "%Y-%m-%d").replace(tzinfo=UTC)
         if start.date() > now.date():
-            raise ValueError(f"start_date {start_date} is in the future")
+            raise ValueError(f"Start date {start_date} is in the future.")
         first = _period_start(start, time_group)
     else:
         # The newest entry period whose window has ended, and the ones before.

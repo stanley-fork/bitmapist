@@ -458,7 +458,7 @@ form.cohort_form input[type='submit']:hover {
     %if funnel_enabled:
     <fieldset class="cohort_funnel_input" data-for-mode="funnel" data-min-steps="${ funnel_min_steps }" data-max-steps="${ funnel_max_steps }" data-step-id="${ form_id }-step-">
         <legend>Funnel steps</legend>
-        <p class="cohort_funnel_hint">People enter with step 1. Each later step also counts them only if they did it in the window, in any order.</p>
+        <p class="cohort_funnel_hint">People enter at step 1. They reach each later step by doing it and every step before it within the window, in any order.</p>
         <% known = {value for _title, _section, options in funnel_groups for _label, value in options} %>
         <ol class="cohort_steps">
             %for k, step in enumerate(funnel_steps):
@@ -781,13 +781,13 @@ form.cohort_form input[type='submit']:hover {
         }
     }
 
-    var UNITS = {days: ['day', 'days'], weeks: ['week', 'weeks'], months: ['month', 'months'], years: ['year', 'years']};
+    var UNITS = {days: 'day', weeks: 'week', months: 'month', years: 'year'};
 
     function relabelWindow(select, timeGroup) {
         var unit = UNITS[timeGroup] || UNITS.days;
         each(select.options, function (option) {
             var n = Number(option.value);
-            option.textContent = n === 0 ? 'Entry ' + unit[0] + ' only' : '+' + n + ' ' + unit[n === 1 ? 0 : 1];
+            option.textContent = 'Entry ' + unit + (n === 0 ? ' only' : ' + ' + n + ' more');
         });
     }
 
