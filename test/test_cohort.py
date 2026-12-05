@@ -1,11 +1,20 @@
 import json
-from datetime import UTC, date, datetime, timedelta, tzinfo
+import random
+import re
+from datetime import UTC, date, datetime, timedelta, timezone, tzinfo
 from typing import Any
 
 import pytest
 
 import bitmapist.cohort
-from bitmapist import WeekEvents, mark_event
+from bitmapist import (
+    BitOpOr,
+    DayEvents,
+    WeekEvents,
+    delete_all_events,
+    get_redis,
+    mark_event,
+)
 from bitmapist.cohort import (
     EventNames,
     _chart_data,
@@ -14,9 +23,11 @@ from bitmapist.cohort import (
     _script_json,
     _weeks_events_fn,
     get_dates_data,
+    get_funnel_data,
     render_csv_data,
     render_html_data,
     render_html_form,
+    render_html_funnel,
 )
 
 
@@ -591,3 +602,422 @@ def test_csv_labels_iso_weeks_like_the_table() -> None:
     assert csv.splitlines()[0] == "Date,Total,0"
     assert csv.splitlines()[1].startswith("Week 1 30 Dec,")
     assert "Week 1, 30 Dec" in render_html_data(rows, time_group="weeks", num_of_rows=0)
+
+
+def _day(day: int) -> datetime:
+    return datetime(2026, 11, day, 12, tzinfo=UTC)
+
+
+def _funnel_counts(steps: list[str], **options: Any) -> list[int]:
+    data = get_funnel_data(steps, **options)
+    return [step["count"] for step in data["steps"]]
+
+
+def test_funnel_counts_each_person_once_within_one_entry_window() -> None:
+    # 1 entered twice: on the 2nd it did B but not C, on the 10th C but not B.
+    for day, event in [(2, "a"), (3, "b"), (10, "a"), (11, "c")]:
+        mark_event(event, 1, now=_day(day))
+    # 2 did every step on the day it entered, in reverse order.
+    for event in ["c", "b", "a"]:
+        mark_event(event, 2, now=_day(5))
+    # 3 did B before entering, which the window doesn't reach back to.
+    mark_event("b", 3, now=_day(4))
+    mark_event("a", 3, now=_day(6))
+
+    counts = _funnel_counts(
+        ["a", "b", "c"],
+        time_group="days",
+        num_results=14,
+        window=1,
+        start_date="2026-11-01",
+        now=_day(30),
+    )
+    assert counts == [3, 2, 1]
+    assert get_redis().keys("trackist_bitop_*") == []
+
+
+def test_funnel_leaves_out_entry_periods_whose_window_is_open() -> None:
+    mark_event("a", 1, now=_day(12))
+    mark_event("a", 2, now=_day(13))  # its 1-day window ends on the 14th, today
+
+    data = get_funnel_data(
+        ["a", "b"],
+        time_group="days",
+        num_results=14,
+        window=1,
+        start_date="2026-11-01",
+        now=_day(14),
+    )
+    assert data["counted"] == {"count": 12, "first": "2026-11-01", "last": "2026-11-12"}
+    assert data["periods"] == 14
+    assert [step["count"] for step in data["steps"]] == [1, 0]
+
+
+def test_funnel_weeks_start_on_monday() -> None:
+    data = get_funnel_data(
+        ["a", "b"],
+        time_group="weeks",
+        num_results=2,
+        window=0,
+        start_date="2026-11-05",  # a Thursday
+        now=_day(30),
+    )
+    assert data["counted"]["first"] == "2026-11-02"
+    assert data["counted"]["last"] == "2026-11-09"
+
+
+def test_funnel_without_start_date_counts_the_newest_closed_periods() -> None:
+    # Today is the 30th: with a 2-day window, the 27th is the newest entry day
+    # whose window (27th–29th) has ended.
+    mark_event("a", 1, now=_day(27))
+    mark_event("b", 1, now=_day(29))
+    mark_event("a", 2, now=_day(28))  # its window is still open
+    data = get_funnel_data(["a", "b"], num_results=3, window=2, now=_day(30))
+    assert data["counted"] == {"count": 3, "first": "2026-11-25", "last": "2026-11-27"}
+    assert [step["count"] for step in data["steps"]] == [1, 1]
+
+
+def test_funnel_same_period_window_ignores_the_next_period() -> None:
+    mark_event("a", 1, now=_day(2))
+    mark_event("b", 1, now=_day(3))
+    counts = _funnel_counts(
+        ["a", "b"], num_results=1, window=0, start_date="2026-11-02", now=_day(30)
+    )
+    assert counts == [1, 0]
+
+
+def test_funnel_years_and_months() -> None:
+    mark_event("a", 1, now=datetime(2024, 3, 1, tzinfo=UTC))
+    mark_event("b", 1, now=datetime(2025, 7, 1, tzinfo=UTC))
+    now = datetime(2026, 11, 30, tzinfo=UTC)
+    years = get_funnel_data(
+        ["a", "b"], "years", num_results=2, window=1, start_date="2024-06-01", now=now
+    )
+    assert years["counted"]["first"] == "2024-01-01"
+    assert [step["count"] for step in years["steps"]] == [1, 1]
+    # By month, July 2025 is far outside March 2024's 3-month window.
+    months = _funnel_counts(
+        ["a", "b"],
+        time_group="months",
+        num_results=1,
+        window=3,
+        start_date="2024-03-15",
+        now=now,
+    )
+    assert months == [1, 0]
+    assert get_redis().keys("trackist_bitop_*") == []
+
+
+def test_funnel_by_year_across_entry_years() -> None:
+    # 2024's own bitmaps are let go once the 2025 entry starts, while step 1's
+    # still holds everyone who entered in 2024.
+    mark_event("a", 1, now=datetime(2024, 3, 1, tzinfo=UTC))
+    mark_event("b", 1, now=datetime(2024, 9, 1, tzinfo=UTC))
+    mark_event("a", 2, now=datetime(2025, 3, 1, tzinfo=UTC))
+    counts = _funnel_counts(
+        ["a", "b"],
+        time_group="years",
+        num_results=2,
+        window=0,
+        start_date="2024-01-01",
+        now=datetime(2026, 11, 30, tzinfo=UTC),
+    )
+    assert counts == [2, 1]
+    assert get_redis().keys("trackist_bitop_*") == []
+
+
+def test_funnel_compares_periods_in_utc() -> None:
+    mark_event("a", 1, now=datetime(2025, 12, 31, 12, tzinfo=UTC))
+    # 00:30 on Jan 1 in UTC+2 is still Dec 31 in UTC, so that day is open.
+    plus_two = timezone(timedelta(hours=2))
+    data = get_funnel_data(
+        ["a", "b"],
+        num_results=1,
+        window=0,
+        start_date="2025-12-31",
+        now=datetime(2026, 1, 1, 0, 30, tzinfo=plus_two),
+    )
+    assert data["counted"]["count"] == 0
+
+
+def test_funnel_leaves_the_callers_bitops_alone() -> None:
+    mark_event("a", 1, now=_day(2))
+    mark_event("b", 1, now=_day(2))
+    callers = BitOpOr(DayEvents("a", 2026, 11, 2), DayEvents("b", 2026, 11, 2))
+    get_funnel_data(
+        ["a", "b"], num_results=1, window=0, start_date="2026-11-02", now=_day(30)
+    )
+    assert len(callers) == 1
+
+
+def test_funnel_rejects_a_string_a_pipeline_and_a_future_start() -> None:
+    with pytest.raises(TypeError):
+        get_funnel_data("ab", now=_day(30))
+    # Even when no window has closed yet, so the error doesn't wait for one.
+    with pytest.raises(TypeError, match="pipeline"):
+        get_funnel_data(
+            ["a", "b"],
+            system=get_redis().pipeline(),
+            start_date="2026-11-30",
+            now=_day(30),
+        )
+    # A later day in the current month is still in the future.
+    with pytest.raises(ValueError, match="future"):
+        get_funnel_data(
+            ["a", "b"],
+            "months",
+            start_date="2026-11-28",
+            now=datetime(2026, 11, 4, tzinfo=UTC),
+        )
+
+
+def test_funnel_reports_only_periods_that_have_started() -> None:
+    data = get_funnel_data(
+        ["a", "b"], num_results=12, window=0, start_date="2026-11-03", now=_day(4)
+    )
+    assert data["periods"] == 2  # the 3rd, closed, and the 4th, open
+    assert data["counted"]["count"] == 1
+
+
+def test_funnel_with_a_custom_handler_step(monkeypatch: pytest.MonkeyPatch) -> None:
+    built = []
+
+    def web_or_ios(key: str, cls: Any, cls_args: tuple[Any, ...]) -> Any:
+        built.append(cls_args)
+        return cls("web", *cls_args) | cls("ios", *cls_args)
+
+    monkeypatch.setitem(bitmapist.cohort.CUSTOM_HANDLERS, "web_or_ios", web_or_ios)
+    mark_event("a", 1, now=_day(2))
+    mark_event("web", 1, now=_day(3))
+    mark_event("a", 2, now=_day(2))
+    mark_event("ios", 2, now=_day(2))
+    mark_event("a", 3, now=_day(3))
+    # The caller's own BitOp for the same key, under another name for the same Redis.
+    callers = BitOpOr(
+        get_redis(), DayEvents("web", 2026, 11, 3), DayEvents("ios", 2026, 11, 3)
+    )
+
+    counts = _funnel_counts(
+        ["a", "web_or_ios"],
+        num_results=2,
+        window=1,
+        start_date="2026-11-02",
+        now=_day(30),
+    )
+    assert counts == [3, 2]
+    # Both entry windows reach the 3rd; the handler builds it once.
+    assert len(built) == len(set(built)) == 3
+    assert len(callers) == 1
+    assert get_redis().keys("trackist_bitop_*") == [callers.redis_key.encode()]
+
+
+def test_funnel_custom_handler_cleans_up_its_own_database(
+    backend_type: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    if backend_type == "bitmapist-server":
+        pytest.skip("bitmapist-server does not support multiple databases (db != 0)")
+
+    def web_or_ios(key: str, cls: Any, cls_args: tuple[Any, ...]) -> Any:
+        # `|` always runs on "default"; the system is the last of `cls_args`.
+        system = cls_args[-1]
+        return BitOpOr(system, cls("web", *cls_args), cls("ios", *cls_args))
+
+    monkeypatch.setitem(bitmapist.cohort.CUSTOM_HANDLERS, "web_or_ios", web_or_ios)
+    # The caller's BitOp in database 0 has the key the handler builds in 1.
+    mark_event("web", 9, now=_day(2))
+    callers = BitOpOr(DayEvents("web", 2026, 11, 2), DayEvents("ios", 2026, 11, 2))
+    try:
+        mark_event("a", 1, now=_day(2), system="db1")
+        mark_event("web", 1, now=_day(2), system="db1")
+        counts = _funnel_counts(
+            ["a", "web_or_ios"],
+            system="db1",
+            num_results=1,
+            window=0,
+            start_date="2026-11-02",
+            now=_day(30),
+        )
+        assert counts == [1, 1]
+        assert get_redis("db1").keys("trackist_bitop_*") == []
+        assert get_redis().keys("trackist_bitop_*") == [callers.redis_key.encode()]
+    finally:
+        delete_all_events(system="db1")
+
+
+@pytest.mark.parametrize(
+    "steps", [["a"], ["a", "a"], ["a", ""], [f"e{i}" for i in range(9)]]
+)
+def test_funnel_rejects_too_few_too_many_or_repeated_steps(steps: list[str]) -> None:
+    with pytest.raises(ValueError, match="step"):
+        get_funnel_data(steps, now=_day(30))
+
+
+def test_render_html_form_offers_the_funnel_only_when_the_host_does() -> None:
+    selections = [("Signed up", "signup"), ("Active", "active")]
+    plain = render_html_form("/", selections1=selections)
+    assert 'class="cohort_modes"' not in plain
+    assert "funnel_window" not in plain
+    assert "Entry periods" not in plain
+
+    html = render_html_form(
+        "/",
+        selections1=selections,
+        select1="signup",
+        mode="funnel",
+        funnel=["active", "signup", "active"],
+        funnel_selections=selections,
+        funnel_window=0,
+    )
+    # Without the script, the page's mode still submits.
+    assert '<input type="hidden" name="mode" value="funnel"' in html
+    # Steps come back as submitted, the repeat too, so an error can point at it.
+    steps = html.split('name="funnel"')[1:4]
+    chosen = [
+        re.search(r'value="([^"]+)" data-group="[^"]*" selected', step).group(1)  # type: ignore[union-attr]
+        for step in steps
+    ]
+    assert chosen == ["active", "signup", "active"]
+    # Only the shown mode's events are required; the other mode's stay picked
+    # and enabled, so they submit and survive the run.
+    cohort_side = _select(html, "select1")
+    assert "required" not in cohort_side
+    assert "disabled" not in cohort_side
+    assert 'value="signup" data-group="" selected="selected"' in cohort_side
+    assert 'required="required"' in steps[0]
+    assert '<option value="0" selected="selected">Entry day only</option>' in html
+
+
+def test_render_html_form_shows_back_a_step_it_doesnt_offer() -> None:
+    selections = [("Signed up", "signup")]
+    html = render_html_form(
+        "/",
+        selections1=selections,
+        mode="funnel",
+        funnel=["signup", "gone<b>"],
+        funnel_selections=selections,
+        time_group="weeks",
+        funnel_window=5,
+    )
+    step = html.split('name="funnel"')[2]
+    assert (
+        '<option value="gone&lt;b&gt;" selected="selected">gone&lt;b&gt; (not available)'
+    ) in step
+    # A window that isn't a preset comes back, in the unit of the periods.
+    assert '<option value="5" selected="selected">+5 weeks</option>' in html
+
+
+def _funnel(steps: list[tuple[str, int]], **data: Any) -> dict[str, Any]:
+    return {
+        "time_group": "weeks",
+        "window": 3,
+        "periods": 12,
+        "counted": {"count": 8, "first": "2026-09-14", "last": "2026-11-02"},
+        "steps": [{"event": event, "count": count} for event, count in steps],
+        **data,
+    }
+
+
+def test_render_html_funnel_shows_a_row_per_step() -> None:
+    html = render_html_funnel(
+        _funnel([("signup", 2000), ("task", 1500), ("pro", 3)]),
+        [("Signed <up>", "signup"), ("Task added", "task")],
+    )
+    assert "Signed &lt;up&gt;<code>signup</code>" in html
+    assert "<code>pro</code>" in html  # an event without a label shows its name
+    assert "<strong>3</strong> of 2,000 entrants matched all 3 steps" in html
+    assert "(0.15%)" in html
+    assert ">−500<" in html
+    assert "% of previous" in html
+    assert (
+        "8 complete weeks · 14 Sep 2026 – 2 Nov 2026 · window: entry week + 3 more"
+        " · 4 newer weeks left out, their windows are still open"
+    ) in html
+    assert (
+        "every step down to that row in the entry week or the 3 weeks after it" in html
+    )
+    assert "The order of the steps isn&#39;t checked." in html
+
+    two_steps = render_html_funnel(_funnel([("signup", 2000), ("task", 1500)]))
+    assert "% of previous" not in two_steps  # the same as % of entrants
+
+
+def test_render_html_funnel_never_rounds_a_share_to_all_or_nothing() -> None:
+    almost_all = render_html_funnel(_funnel([("a", 2000), ("b", 1999)]))
+    assert "<strong>(&gt;99.9%)</strong>" in almost_all
+    assert ">−1<" in almost_all
+    almost_none = render_html_funnel(_funnel([("a", 1_000_000), ("b", 1)]))
+    assert "<strong>(&lt;0.01%)</strong>" in almost_none
+    nobody = render_html_funnel(_funnel([("a", 2000), ("b", 0)]))
+    assert "<strong>(0%)</strong>" in nobody
+
+
+def test_render_html_funnel_explains_an_empty_funnel() -> None:
+    no_windows = _funnel(
+        [("a", 0), ("b", 0)], counted={"count": 0, "first": None, "last": None}
+    )
+    assert "Pick an earlier start date or a shorter window." in render_html_funnel(
+        no_windows
+    )
+    # There's no shorter window than the entry period alone.
+    assert "Pick an earlier start date." in render_html_funnel(
+        {**no_windows, "window": 0}
+    )
+    assert "Nobody did step 1 in the counted weeks." in render_html_funnel(
+        _funnel([("a", 0), ("b", 0)])
+    )
+    one_week = {"count": 1, "first": "2026-11-02", "last": "2026-11-02"}
+    assert "Nobody did step 1 in the counted week." in render_html_funnel(
+        _funnel([("a", 0), ("b", 0)], counted=one_week)
+    )
+
+
+def test_render_html_funnel_takes_what_get_funnel_data_returns() -> None:
+    mark_event("a", 1, now=_day(2))
+    mark_event("b", 1, now=_day(3))
+    mark_event("a", 2, now=_day(2))
+    data = get_funnel_data(
+        ["a", "b"], num_results=1, window=1, start_date="2026-11-02", now=_day(30)
+    )
+    html = render_html_funnel(data, [("Did A", "a")])
+    assert "<strong>1</strong> of 2 entrants matched all 2 steps" in html
+    assert "1 complete day · 2 Nov 2026 · window: entry day + 1 more" in html
+    assert "Did A<code>a</code>" in html
+
+
+@pytest.mark.parametrize("window", [0, 1, 3])
+def test_funnel_matches_counting_each_person(window: int) -> None:
+    rng = random.Random(window)
+    events = ["a", "b", "c"]
+    marks = {
+        (person, event, day)
+        for person in range(1, 13)
+        for event in events
+        for day in range(1, 15)
+        if rng.random() < 0.15
+    }
+    for person, event, day in marks:
+        mark_event(event, person, now=_day(day))
+
+    entries = range(1, 9)  # the 1st to the 8th; every window ends before the 30th
+    expected = [
+        sum(
+            any(
+                (person, "a", entry) in marks
+                and all(
+                    any(
+                        (person, event, day) in marks
+                        for day in range(entry, entry + window + 1)
+                    )
+                    for event in events[1:k]
+                )
+                for entry in entries
+            )
+            for person in range(1, 13)
+        )
+        for k in range(1, len(events) + 1)
+    ]
+    counts = _funnel_counts(
+        events, num_results=8, window=window, start_date="2026-11-01", now=_day(30)
+    )
+    assert counts == expected
+    assert get_redis().keys("trackist_bitop_*") == []

@@ -39,7 +39,7 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from html import escape
 from http.server import BaseHTTPRequestHandler, HTTPServer
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import parse_qs, urlencode, urlparse
 
 from bitmapist import (
@@ -52,9 +52,11 @@ from bitmapist import (
 )
 from bitmapist.cohort import (
     get_dates_data,
+    get_funnel_data,
     render_csv_data,
     render_html_data,
     render_html_form,
+    render_html_funnel,
 )
 
 SYSTEM = "default"
@@ -224,6 +226,23 @@ def selections() -> list:
 
 
 SHORTCUTS: list[tuple[str, dict[str, Any]]] = [
+    (
+        "Funnel: sign up → Pro, by week",
+        {
+            "mode": "funnel",
+            "funnel": [
+                "user:signup",
+                "user:verified",
+                "task:added",
+                "task:completed",
+                "billing:trial_started",
+                "billing:upgraded:pro",
+            ],
+            "time_group": "weeks",
+            "num_results": "12",
+            "funnel_window": "3",
+        },
+    ),
     (
         "Signups → Active, by day",
         {"select1": "user:signup", "select2": "active", "time_group": "days"},
@@ -699,7 +718,8 @@ def make_handler(days: int) -> type[BaseHTTPRequestHandler]:
             if url.path != "/":
                 self.send_error(404)
                 return
-            params = parse_qs(url.query)
+            # Blank values kept: an empty funnel step is reported, not skipped.
+            params = parse_qs(url.query, keep_blank_values=True)
             q = {k: v[-1] for k, v in params.items()}
 
             # Each side is a multi-select, so its events arrive as repeated
@@ -719,8 +739,36 @@ def make_handler(days: int) -> type[BaseHTTPRequestHandler]:
                 "start_date": _date(q.get("start_date")),
             }
 
+            mode: Literal["cohort", "funnel"] = (
+                "funnel" if q.get("mode") == "funnel" else "cohort"
+            )
+            # In order, as submitted: the funnel's steps are its repeated
+            # `funnel` params, and the form shows them back as they were.
+            steps = params.get("funnel", [])
+            window = _int(q.get("funnel_window"), 3, 0, 30)
+
             data = ""
-            if picks["select1"] and picks["select2"] and time_group:
+            if mode == "funnel":
+                unknown = [
+                    event for event in steps if event and event not in ALL_EVENTS
+                ]
+                if unknown:
+                    data = _error(f"Unknown funnel event: {', '.join(unknown)}")
+                elif any(steps) and time_group:
+                    try:
+                        funnel_data = get_funnel_data(
+                            steps,
+                            system=SYSTEM,
+                            time_group=options["time_group"],
+                            num_results=options["num_results"],
+                            window=window,
+                            start_date=options["start_date"],
+                        )
+                    except ValueError as error:
+                        data = _error(str(error))
+                    else:
+                        data = render_html_funnel(funnel_data, catalog)
+            elif picks["select1"] and picks["select2"] and time_group:
                 dates_data = get_dates_data(system=SYSTEM, **picks, **options)
                 if q.get("export_csv"):
                     self._send(
@@ -736,6 +784,10 @@ def make_handler(days: int) -> type[BaseHTTPRequestHandler]:
                 selections2=catalog,
                 **picks,
                 **options,
+                mode=mode,
+                funnel=steps,
+                funnel_selections=catalog,
+                funnel_window=window,
             )
             self._send(
                 PAGE.format(days=days, shortcuts=shortcuts, form=form, data=data),
@@ -754,6 +806,13 @@ def make_handler(days: int) -> type[BaseHTTPRequestHandler]:
             sys.stderr.write(f"{self.address_string()} {format % args}\n")
 
     return Handler
+
+
+def _error(message: str) -> str:
+    # Marked as funnel output, so switching to Cohort hides it with the results.
+    return (
+        f'<p style="color: #c3392c" data-cohort-results="funnel">{escape(message)}</p>'
+    )
 
 
 def _date(value: str | None) -> str | None:

@@ -72,6 +72,7 @@ from uuid import uuid4
 
 from dateutil.relativedelta import relativedelta
 from mako.lookup import TemplateLookup
+from redis.client import Pipeline, Redis
 
 from bitmapist import (
     BitOpAnd,
@@ -82,7 +83,9 @@ from bitmapist import (
     System,
     WeekEvents,
     YearEvents,
+    _bitop_keys,
     delete_runtime_bitop_keys,
+    get_redis,
 )
 
 # (title, section, [(label, event), ...]); searching matches the section name.
@@ -134,6 +137,10 @@ def render_html_form(
     num_of_rows: int = 12,
     start_date: str | None = None,
     include_assets: bool = True,
+    mode: Literal["cohort", "funnel"] = "cohort",
+    funnel: EventNames = None,
+    funnel_selections: Sequence[Selection] | None = None,
+    funnel_window: int = 3,
 ) -> str:
     """
     Render a HTML form that can be used to query the data in bitmapist.
@@ -163,9 +170,24 @@ def render_html_form(
         one form on a page, or when the host page already loads Tom Select, to
         avoid shipping the library more than once. The searchable dropdowns still
         initialize as long as Tom Select is available on the page.
+    :param :mode Which form to show first: `cohort` or `funnel`
+    :param :funnel The funnel's steps, in order (see `get_funnel_data`)
+    :param :funnel_selections The events a funnel step can be, like `selections1`.
+        Passing it adds the Cohort | Funnel switch. The form then also submits
+        `mode` (`cohort` or `funnel`), the funnel's steps as repeated `funnel`
+        parameters in order (blank for an empty step), and `funnel_window`.
+        Both modes' fields submit, so each keeps its events across runs.
+    :param :funnel_window The funnel's window (see `get_funnel_data`)
 
     """
     selections2 = selections2 or selections1
+    # As submitted, repeats included, so an error about step 3 finds a step 3.
+    steps = (
+        [funnel]
+        if isinstance(funnel, str)
+        else ["" if step is None else str(step) for step in funnel or []]
+    )[:FUNNEL_MAX_STEPS]
+    funnel_enabled = funnel_selections is not None
 
     return (
         get_lookup()
@@ -184,6 +206,15 @@ def render_html_form(
             num_of_rows=int(num_of_rows),
             start_date=start_date,
             include_assets=include_assets,
+            funnel_enabled=funnel_enabled,
+            mode="funnel" if funnel_enabled and mode == "funnel" else "cohort",
+            funnel_groups=_option_groups(funnel_selections or []),
+            # Always at least the minimum, so each row asks for a step.
+            funnel_steps=steps + [""] * (FUNNEL_MIN_STEPS - len(steps)),
+            funnel_min_steps=FUNNEL_MIN_STEPS,
+            funnel_max_steps=FUNNEL_MAX_STEPS,
+            funnel_window=int(funnel_window),
+            funnel_window_options=_window_options(time_group, int(funnel_window)),
             tom_select_css=_read_vendor_asset(_TOM_SELECT_CSS)
             if include_assets
             else "",
@@ -275,6 +306,135 @@ def render_html_data(
             chart_json=_script_json(chart_data),
         )
     )
+
+
+_UNIT_NAMES = {
+    "days": ("day", "days"),
+    "weeks": ("week", "weeks"),
+    "months": ("month", "months"),
+    "years": ("year", "years"),
+}
+
+
+def render_html_funnel(
+    funnel_data: dict[str, Any], selections: Sequence[Selection] | None = None
+) -> str:
+    """
+    Render a funnel from `get_funnel_data` as HTML: a row per step, with how
+    many people match it and every step before it.
+
+    :param :funnel_data What `get_funnel_data` returned
+    :param :selections The selections the steps were picked from, to label them
+    """
+    labels = {
+        event: label
+        for _title, _section, options in _option_groups(selections or [])
+        for label, event in options
+    }
+    one, many = _UNIT_NAMES[funnel_data["time_group"]]
+    window = funnel_data["window"]
+    counted = funnel_data["counted"]
+    steps = funnel_data["steps"]
+    entrants = steps[0]["count"]
+
+    rows = []
+    for k, step in enumerate(steps):
+        previous = steps[k - 1]["count"] if k else None
+        rows.append(
+            {
+                "event": step["event"],
+                "label": labels.get(step["event"], step["event"]),
+                "count": step["count"],
+                "of_entrants": _share(step["count"], entrants),
+                "of_previous": None
+                if previous is None
+                else _share(step["count"], previous),
+                "lost": None if previous is None else previous - step["count"],
+            }
+        )
+
+    if window == 0:
+        within = f"in the entry {one} itself"
+    elif window == 1:
+        within = f"in the entry {one} or the next"
+    else:
+        within = f"in the entry {one} or the {window} {many} after it"
+    window_text = f"entry {one} only" if window == 0 else f"entry {one} + {window} more"
+    left_out = funnel_data["periods"] - counted["count"]
+    scope = None
+    if counted["count"]:
+        first, last = (
+            _period_label(counted[end], funnel_data["time_group"])
+            for end in ("first", "last")
+        )
+        scope = " · ".join(
+            filter(
+                None,
+                [
+                    f"{counted['count']} complete {one if counted['count'] == 1 else many}",
+                    first if first == last else f"{first} – {last}",
+                    f"window: {window_text}",
+                    left_out
+                    and f"{left_out} newer {one if left_out == 1 else many} left out,"
+                    f" {'its window is' if left_out == 1 else 'their windows are'} still open",
+                ],
+            )
+        )
+
+    if not counted["count"]:
+        empty = (
+            f"No entry {one} in this range has a closed window yet. Pick an earlier"
+            f" start date{' or a shorter window' if window else ''}."
+        )
+    elif not entrants:
+        empty = f"Nobody did step 1 in the counted {one if counted['count'] == 1 else many}."
+    else:
+        empty = None
+
+    return (
+        get_lookup()
+        .get_template("funnel_data.mako")
+        .render(
+            rows=rows,
+            entrants=entrants,
+            matched=steps[-1]["count"],
+            overall=_share(steps[-1]["count"], entrants),
+            scope=scope,
+            rule=(
+                f"Each row counts people who did step 1 in an entry {one}, and every"
+                f" step down to that row {within}. The order of the steps isn't"
+                " checked."
+            ),
+            empty=empty,
+        )
+    )
+
+
+def _period_label(iso_date: str, time_group: str) -> str:
+    """How an entry period reads in the funnel's coverage line."""
+    day = datetime.strptime(iso_date, "%Y-%m-%d")
+    if time_group == "years":
+        return f"{day:%Y}"
+    if time_group == "months":
+        return f"{day:%b %Y}"
+    return f"{day.day} {day:%b %Y}"
+
+
+_WINDOWS = (0, 1, 2, 3, 4, 6, 7, 12, 14, 30)
+
+
+def _window_options(time_group: str, current: int) -> list[tuple[int, str]]:
+    """The funnel window's choices, worded in `time_group`'s unit."""
+    one, many = _UNIT_NAMES.get(time_group, _UNIT_NAMES["days"])
+    return [
+        (n, f"Entry {one} only" if n == 0 else f"+{n} {one if n == 1 else many}")
+        for n in sorted({*_WINDOWS, current})
+    ]
+
+
+def _share(part: int, whole: int | None) -> float | None:
+    """`part` as a percentage of `whole`, or None when there's nothing to divide."""
+    return 100 * part / whole if whole else None
 
 
 def _script_json(data: Any) -> str:
@@ -598,6 +758,280 @@ def get_dates_data(
     return dates
 
 
+# --- Funnels
+
+FUNNEL_MIN_STEPS = 2
+FUNNEL_MAX_STEPS = 8
+
+TimeGroup = Literal["days", "weeks", "months", "years"]
+
+
+def get_funnel_data(
+    steps: Sequence[str],
+    time_group: TimeGroup = "days",
+    system: System = "default",
+    num_results: int = 31,
+    window: int = 3,
+    start_date: str | None = None,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    """
+    Count how many people match each step of an any-order funnel.
+
+    Someone matches step k when, in one entry period, they did `steps[0]` and
+    every step up to k in that period or the `window` periods after it.
+    Bitmaps say whether someone did an event in a period, not when within it,
+    so the order of the steps isn't checked. Taking the union over entry
+    periods counts each person once, however often they did step 1.
+
+    Only entry periods whose window has ended are counted: a window that's
+    still open would show a drop that isn't real yet. Without `start_date`,
+    the range is the `num_results` newest entry periods whose window has ended.
+
+    :param :steps 2 to 8 distinct event names, in funnel order
+    :param :time_group The period: `days`, `weeks`, `months` or `years`
+    :param :system The bitmapist system to read; a pipeline won't do, since
+        counts are read as it goes
+    :param :num_results How many entry periods the range has
+    :param :window How many periods after the entry period count, from 0
+    :param :start_date The first entry period, as `YYYY-MM-DD`
+    :param :now The current time; defaults to now
+    :return A dict with the `steps` (each `{"event", "count"}`), the
+        `time_group` and `window`, the range's `periods` that have started, and
+        the entry periods `counted` because their window has ended (`{"count",
+        "first", "last"}`, dates as `YYYY-MM-DD`)
+    """
+    if isinstance(steps, str):
+        raise TypeError("steps must be a list of event names, not one string")
+    names = list(steps)
+    if not FUNNEL_MIN_STEPS <= len(names) <= FUNNEL_MAX_STEPS:
+        raise ValueError(
+            f"A funnel needs {FUNNEL_MIN_STEPS} to {FUNNEL_MAX_STEPS} steps, got {len(names)}"
+        )
+    for k, name in enumerate(names):
+        if not name:
+            raise ValueError(f"Funnel step {k + 1} has no event")
+        if name in names[:k]:
+            raise ValueError(
+                f"Funnel step {k + 1} repeats step {names.index(name) + 1} ({name});"
+                " each step must be a different event"
+            )
+    if time_group not in _EVENTS_FNS:
+        raise ValueError(f"Unknown time_group {time_group!r}")
+    num_results = int(num_results)
+    window = int(window)
+    if num_results < 1 or window < 0:
+        raise ValueError("num_results must be at least 1 and window at least 0")
+
+    _client(system)  # reject a pipeline whether or not any window has closed
+
+    # Bitmap periods are UTC, so compare in UTC whatever zone `now` is in.
+    now = (now or datetime.now(tz=UTC)).astimezone(UTC)
+    current = _period_start(now, time_group)
+    if start_date:
+        start = datetime.strptime(start_date, "%Y-%m-%d").replace(tzinfo=UTC)
+        if start.date() > now.date():
+            raise ValueError(f"start_date {start_date} is in the future")
+        first = _period_start(start, time_group)
+    else:
+        # The newest entry period whose window has ended, and the ones before.
+        newest = _shift(current, time_group, -(window + 1))
+        first = _shift(newest, time_group, -(num_results - 1))
+    entries = []
+    for i in range(num_results):
+        entry = _shift(first, time_group, i)
+        if entry > current:
+            break  # later entries can't have a closed window either
+        entries.append(entry)
+    # A window has ended once the period after its last one has started.
+    closed = [entry for entry in entries if _shift(entry, time_group, window) < current]
+
+    counts = [0] * len(names)
+    if closed:
+        counts = _count_funnel(names, closed, window, time_group, system)
+    return {
+        "time_group": time_group,
+        "window": window,
+        "periods": len(entries),
+        "counted": {
+            "count": len(closed),
+            "first": closed[0].strftime("%Y-%m-%d") if closed else None,
+            "last": closed[-1].strftime("%Y-%m-%d") if closed else None,
+        },
+        "steps": [
+            {"event": name, "count": count}
+            for name, count in zip(names, counts, strict=True)
+        ],
+    }
+
+
+def _count_funnel(
+    names: list[str],
+    entries: list[datetime],
+    window: int,
+    time_group: str,
+    system: System,
+) -> list[int]:
+    """Step counts over `entries`: per entry period, each step narrows the last."""
+    fn_get_events = _EVENTS_FNS[time_group]
+    scratch = _Scratch(system)
+    # Bitmaps this call built as its own, by event and period start, so each
+    # is built once however many entry windows reach it.
+    owned: dict[tuple[str, datetime], str] = {}
+    unions: list[str | None] = [None] * len(names)
+
+    def build(name: str, when: datetime) -> str:
+        if name in CUSTOM_HANDLERS:
+            # A handler builds BitOps named after their operands, which another
+            # request can delete at any time: copy its result into this call's
+            # own key at once, then delete what the handler built.
+            registered = _registered_bitop_keys()
+            try:
+                built = fn_get_events(name, when, system).redis_key
+                # bitmapist-server's BITOP OR takes two sources at least.
+                return scratch.combine("OR", [built, built])
+            finally:
+                _drop_bitop_keys_since(registered)
+        # `YearEvents` ORs the 12 months under a shared key.
+        months = [
+            MonthEvents(name, when.year, month, system).redis_key
+            for month in range(1, 13)
+        ]
+        return scratch.combine("OR", months)
+
+    def key_of(name: str, when: datetime) -> str:
+        """The key of `name`'s bitmap for the period starting at `when`."""
+        if name not in CUSTOM_HANDLERS and time_group != "years":
+            return fn_get_events(name, when, system).redis_key
+        if (name, when) not in owned:
+            owned[name, when] = build(name, when)
+        return owned[name, when]
+
+    def add_to_union(k: int, chain: str) -> None:
+        union = unions[k]
+        unions[k] = chain if union is None else scratch.combine("OR", [union, chain])
+
+    try:
+        for entry in entries:
+            # Entries go forward and windows only look ahead, so earlier
+            # periods are done with.
+            for period in [period for period in owned if period[1] < entry]:
+                del owned[period]
+            chain = key_of(names[0], entry)
+            if scratch.count(chain):
+                add_to_union(0, chain)
+                for k, name in enumerate(names[1:], start=1):
+                    periods = [
+                        key_of(name, _shift(entry, time_group, i))
+                        for i in range(window + 1)
+                    ]
+                    within = (
+                        periods[0]
+                        if len(periods) == 1
+                        else scratch.combine("OR", periods)
+                    )
+                    chain = scratch.combine("AND", [chain, within])
+                    if not scratch.count(chain):
+                        break
+                    add_to_union(k, chain)
+            # Only the running unions and the bitmaps still ahead outlive an
+            # entry, which bounds the memory; the rest go in one DEL.
+            scratch.drop(scratch.keys - {*owned.values(), *unions})
+        return [scratch.count(union) if union else 0 for union in unions]
+    finally:
+        scratch.drop(scratch.keys)
+
+
+def _registered_bitop_keys() -> set[tuple[tuple[Any, ...], str]]:
+    """The BitOp keys this thread has registered, with the database they're in."""
+    return {
+        (_database(system), key)
+        for system, keys in _bitop_keys().items()
+        for key in keys
+    }
+
+
+def _drop_bitop_keys_since(registered: set[tuple[tuple[Any, ...], str]]) -> None:
+    """
+    Delete the BitOp keys registered since `registered`, and only those. Two
+    systems can be the same database (a name and its client), so a key counts
+    as already there whichever of them registered it.
+    """
+    registry = _bitop_keys()
+    for system, keys in list(registry.items()):
+        database = _database(system)
+        added = {key for key in keys if (database, key) not in registered}
+        if added:
+            get_redis(system).delete(*added)
+            keys -= added
+        if not keys:
+            del registry[system]  # don't keep a client alive for an empty set
+
+
+def _database(system: System) -> tuple[Any, ...]:
+    """Where `system`'s keys live, the same for every name of one database."""
+    options = get_redis(system).connection_pool.connection_kwargs
+    return tuple(options.get(name) for name in ("host", "port", "path", "db"))
+
+
+def _client(system: System) -> Redis:
+    client = get_redis(system)
+    if isinstance(client, Pipeline):
+        raise TypeError("Funnels read counts as they go, so system can't be a pipeline")
+    return client
+
+
+_SCRATCH_TTL = 3600
+
+
+class _Scratch:
+    """
+    BITOP destinations owned by one call. A `BitOperation` names its key after
+    its operands, so two requests for the same funnel would share keys, and
+    one cleaning up would delete the other's while it still reads them.
+    """
+
+    def __init__(self, system: System) -> None:
+        self.cli = _client(system)
+        self.prefix = f"trackist_bitop_funnel_{uuid4().hex}"
+        self.made = 0
+        self.keys: set[str] = set()
+
+    def combine(self, operation: str, sources: list[str]) -> str:
+        key = f"{self.prefix}_{self.made}"
+        self.made += 1
+        self.keys.add(key)
+        # The expiry only matters if the process dies mid-call; a call takes
+        # seconds and deletes its keys when done.
+        with self.cli.pipeline(transaction=False) as pipe:
+            pipe.bitop(operation, key, *sources)
+            pipe.expire(key, _SCRATCH_TTL)
+            pipe.execute()
+        return key
+
+    def count(self, key: str) -> int:
+        return int(self.cli.bitcount(key))
+
+    def drop(self, keys: Iterable[str]) -> None:
+        """Delete these keys if this call made them; anything else is left alone."""
+        mine = [key for key in keys if key in self.keys]
+        if mine:
+            self.cli.delete(*mine)
+            self.keys.difference_update(mine)
+
+
+def _period_start(dt: datetime, time_group: str) -> datetime:
+    """The first moment of the day, ISO week, month or year containing `dt`."""
+    day = dt.replace(hour=0, minute=0, second=0, microsecond=0)
+    if time_group == "weeks":
+        return day - timedelta(days=day.weekday())
+    if time_group == "months":
+        return day.replace(day=1)
+    if time_group == "years":
+        return day.replace(month=1, day=1)
+    return day
+
+
 def _event_names(*selections: EventNames) -> list[str]:
     """Flatten event names given as strings or lists, dropping blanks and repeats."""
     names: list[str] = []
@@ -693,6 +1127,14 @@ def _year_events_fn(key: str, date: date, system: System) -> _Events:
     return _dispatch(key, cls, cls_args)
 
 
+_EVENTS_FNS: dict[str, _EventsFn] = {
+    "days": _day_events_fn,
+    "weeks": _weeks_events_fn,
+    "months": _month_events_fn,
+    "years": _year_events_fn,
+}
+
+
 _LOOKUP: TemplateLookup | None = None
 
 
@@ -708,4 +1150,10 @@ def get_lookup() -> TemplateLookup:
     return _LOOKUP
 
 
-__all__ = ["get_dates_data", "render_html_data", "render_html_form"]
+__all__ = [
+    "get_dates_data",
+    "get_funnel_data",
+    "render_html_data",
+    "render_html_form",
+    "render_html_funnel",
+]
